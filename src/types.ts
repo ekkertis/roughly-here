@@ -185,6 +185,8 @@ export interface UIHandle {
   setIdle(on: boolean): void;
   /** Small line under the title saying where the data comes from. */
   setNote(text: string): void;
+  /** Per-destination results, including missing replies, in the optional world test. */
+  setCheckResults(checks: Anchor[], results: PingResult[]): void;
   /** Updates the denominator when unreachable servers are dropped from the run. */
   setTotal(total: number): void;
   /** Short phase label shown during a live measurement. */

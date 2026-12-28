@@ -179,6 +179,35 @@
   text-wrap: balance;
 }
 
+.sol-checks {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.sol-checks summary {
+  cursor: pointer;
+  padding: 9px 10px;
+  color: var(--sol-accent);
+}
+
+.sol-check-rows {
+  max-height: min(32vh, 345px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.sol-check-row {
+  display: grid;
+  grid-template-columns: 1fr 4ch 10ch;
+  gap: 8px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--sol-line);
+}
+
+.sol-check-row > :last-child { text-align: right; }
+.sol-check-port { color: var(--sol-dim); }
+.sol-check-missing { color: var(--sol-red); }
+
 /* ---------- server list ---------- */
 
 .sol-log {
@@ -1519,6 +1548,34 @@
     gap: 10px;
     align-self: start;
     max-height: 100%;
+  }
+
+  /* Let the measurement list use the space above the result card on phones. */
+  .sol-hud:has(.sol-checks[open]) {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .sol-hud:has(.sol-checks[open]) .sol-left {
+    overflow-y: auto;
+    pointer-events: auto;
+    overscroll-behavior: contain;
+  }
+
+  .sol-hud:has(.sol-checks[open]) .sol-log {
+    display: none;
+  }
+
+  .sol-hud:has(.sol-checks[open]) .sol-dock {
+    grid-row: 2;
+  }
+
+  .sol-hud:has(.sol-checks[open]) .sol-result:not(.is-collapsed) {
+    max-height: min(25dvh, 180px);
+  }
+
+  .sol-check-rows {
+    max-height: none;
+    overflow: visible;
   }
 
   .sol-brand {

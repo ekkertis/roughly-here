@@ -24,8 +24,10 @@ export interface LiveOptions {
   anchors: Anchor[];
   /** Try a local endpoint alone when the nearby plan selects its same-metro fallback. */
   preferred?: { anchor: Anchor; fallbackId: string };
-  /** Optional diagnostic hosts, each timed alone after refinement. */
+  /** Optional diagnostic hosts timed after refinement. */
   checks?: Anchor[];
+  /** For the longer comparison, isolate the first check and bound the rest. */
+  parallelChecks?: boolean;
   /** Optional prior run results to accumulate onto (keeps fastest RTT per anchor). */
   seed?: PingResult[];
   /** Ask every server, not only the planned ones. For checking accuracy (?all), not for visitors. */
@@ -393,12 +395,18 @@ export function runLive(opts: LiveOptions): SimulationRun {
     while (queue.length && !cancelled) {
       const anchor = queue.shift()!;
       let sample: ProbeOutcome;
+      const budget = opts.parallelChecks && opts.checks?.includes(anchor)
+        ? withTimeout(runCtl.signal, 5000)
+        : undefined;
       try {
-        sample = await probe(anchor, runCtl.signal, isCancelled, sampleTimer, getThresholds);
+        const signal = budget?.signal ?? runCtl.signal;
+        sample = await probe(anchor, signal, budget ? () => signal.aborted : isCancelled, sampleTimer, getThresholds);
       } catch {
         // A preferred host still has its fallback to try in the same slot.
         if (!cancelled && anchor !== opts.preferred?.anchor) opts.onFail(anchor);
         continue;
+      } finally {
+        budget?.done();
       }
       if (cancelled || !Number.isFinite(sample.rttMs) || sample.rttMs <= 0) continue;
       if (sample.rawWallDeltas.length > 0 || sample.sawZeroWall) {
@@ -490,10 +498,10 @@ export function runLive(opts: LiveOptions): SimulationRun {
   };
 
   /** Asks one batch of servers, a few at a time (and never one server twice at once). */
-  const ask = async (batch: Anchor[]) => {
+  const ask = async (batch: Anchor[], concurrency = CONCURRENCY) => {
     remaining = remaining.filter((a) => !batch.includes(a));
     queue = batch;
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    await Promise.all(Array.from({ length: Math.min(batch.length, concurrency) }, worker));
     if (!cancelled && estDirty && all.length > 0) recompute();
   };
   const askNearby = async (n: number) => {
@@ -540,9 +548,13 @@ export function runLive(opts: LiveOptions): SimulationRun {
   rounds()
     .then(refine)
     .then(async () => {
-      for (const check of opts.checks ?? []) {
+      const checks = opts.checks ?? [];
+      for (const check of opts.parallelChecks ? checks.slice(0, 1) : checks) {
         if (cancelled || !last) break;
         if (check.url && !byId.has(check.id)) await ask([check]);
+      }
+      if (opts.parallelChecks && !cancelled && last) {
+        await ask(checks.slice(1).filter((a) => a.url && !byId.has(a.id)), 3);
       }
     })
     .then(() => {

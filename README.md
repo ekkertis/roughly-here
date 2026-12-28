@@ -36,6 +36,10 @@ For an Iceland routing comparison, open `?debug&is-test` and press **Find me**. 
 
 For the regional comparison, open `?debug&is-regions`. After the same baseline including Síminn, the browser times Ísafjörður (Snerpa) and Egilsstaðir (Austurljós) one at a time. The arrow compares the estimate before and after adding the regional replies. A dash marks an unavailable endpoint. If both fail, the original result stands. Timings and exports show raw milliseconds. Both regional servers close the connection, so the estimator approximates each request as three round trips for TCP, TLS and HTTP. The export omits device coordinates.
 
+For the international comparison, open `?debug&world`. The arrow compares the same timings without and with nine extra international targets. The baseline keeps all successful Icelandic replies. **Mælistaðir** lists raw times by HTTPS port. A dash indicates a missing timing and does not identify the cause. Copies contain `mode`, `run` and `unavailable` (IDs of missing diagnostic targets) and omit device coordinates.
+
+This test reserves Toronto and Santiago from the existing pool and adds Nuuk, Tórshavn, Halifax, Bergen, Buenos Aires, Rome and a second provider in Oslo. Síminn runs alone after refinement. The other checks run three at a time with a five-second budget per target. As in the regional test, the Ookla endpoints on port 8080 use a three-round-trip estimate because their HTTPS connections close after each request. Normal runs do not contact these new endpoints.
+
 ## Privacy
 
 No cookies, no server-side location logging. All measurements and share cards stay in your browser. Pressing **Compare with GPS** uses the device position locally only (and can be excluded from share cards).

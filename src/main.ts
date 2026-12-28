@@ -54,8 +54,10 @@ import type {
 //   ?debug          adds "Copy measurements" to the Share menu
 //   ?debug&is-test  compare the final fix with a single extra Icelandic timing endpoint
 //   ?debug&is-regions  compare the fix including Síminn with and without two regional servers
+//   ?debug&world  compare the Iceland run with nine extra international measurements
 const query = new URLSearchParams(location.search);
 const { comparison, ...plan } = livePlan(query);
+const world = query.has('world') && comparison.length > 0;
 const checkIds = new Set(plan.checks.map((a) => a.id));
 const comparisonIds = new Set(comparison.map((a) => a.id));
 
@@ -666,13 +668,14 @@ async function boot() {
       setStageKey('');
       finalResult = { estimate: est, servers: all.length, results: all };
       if (comparison.length) {
-        const timings = plan.checks.map((a) => {
+        const timings = plan.checks.filter((a) => !world || !comparisonIds.has(a.id)).map((a) => {
           const reply = all.find((r) => r.anchor.id === a.id);
           const label = a.provider === 'siminn' ? 'Síminn' : a.city;
           return label + '\u00a0' + (reply ? reply.rttMs.toFixed(1) + '\u00a0ms' : '—');
         }).join(' · ');
         const original = all.filter((r) => !comparisonIds.has(r.anchor.id));
         const baseline = original.length && original.length < all.length ? estimate(original) : null;
+        if (world) ui.setCheckResults(plan.checks, all);
         comparisonNote = () => baseline
           ? `${timings}\n${describeFix(baseline)} → ${describeFix(est)}`
           : timings;
@@ -845,7 +848,10 @@ async function boot() {
           ? { lat: +truth.lat.toFixed(1), lon: +truth.lon.toFixed(1) }
           : null;
       if (!navigator.clipboard?.writeText) return Promise.resolve({ text: t().shareMsgMeasErr, error: true });
-      return navigator.clipboard.writeText(JSON.stringify(where ? { truth: where, run: rows } : rows)).then(
+      const payload = world
+        ? { mode: 'world', run: rows, unavailable: [...checkIds].filter((id) => !rows.some((r) => r.id === id)) }
+        : where ? { truth: where, run: rows } : rows;
+      return navigator.clipboard.writeText(JSON.stringify(payload)).then(
         () => ({ text: t().shareMsgMeasCopied }),
         () => ({ text: t().shareMsgMeasErr, error: true }),
       );

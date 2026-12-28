@@ -37,9 +37,62 @@ const regions: Anchor[] = [
   },
 ];
 
+// Fixed, opt-in targets from the Speedtest and LibreSpeed directories and
+// ServeTheWorld's Oslo test site. Never accept a measurement URL from the query.
+const international: Anchor[] = [
+  {
+    id: 'tusass-nuuk', provider: 'tusass', city: 'Nuuk', country: 'Greenland',
+    lat: 64.175, lon: -51.7389, uncertaintyKm: 60, kind: 'public', roundTrips: 3,
+    url: 'https://speedtest.tusass.gl.prod.hosts.ooklaserver.net:8080/hello',
+  },
+  {
+    id: 'ft-torshavn', provider: 'ft', city: 'Tórshavn', country: 'Faroe Islands',
+    lat: 62.0, lon: -6.7833, uncertaintyKm: 60, kind: 'public', roundTrips: 3,
+    url: 'https://speedtest1.internet.fo.prod.hosts.ooklaserver.net:8080/hello',
+  },
+  {
+    id: 'eastlink-halifax', provider: 'eastlink', city: 'Halifax', country: 'Canada',
+    lat: 44.67, lon: -63.61, uncertaintyKm: 60, kind: 'public', roundTrips: 3,
+    url: 'https://speedtest-east.eastlink.ca.prod.hosts.ooklaserver.net:8080/hello',
+  },
+  {
+    id: 'avur-bergen', provider: 'avur', city: 'Bergen', country: 'Norway',
+    lat: 60.3894, lon: 5.33, uncertaintyKm: 60, kind: 'public', roundTrips: 3,
+    url: 'https://ookla-bgo.net.avur.no.prod.hosts.ooklaserver.net:8080/hello',
+  },
+  {
+    id: 'claro-buenos-aires', provider: 'claro', city: 'Buenos Aires', country: 'Argentina',
+    lat: -34.6036, lon: -58.3817, uncertaintyKm: 80, kind: 'public', roundTrips: 3,
+    url: 'https://speedtest.claro.com.ar.prod.hosts.ooklaserver.net:8080/hello',
+  },
+  {
+    id: 'garr-rome', provider: 'garr', city: 'Rome', country: 'Italy',
+    lat: 41.9, lon: 12.5, uncertaintyKm: 60, kind: 'public',
+    url: 'https://st-be-rm2.infra.garr.it/empty.php',
+  },
+  {
+    id: 'stw-oslo', provider: 'stw', city: 'Oslo', country: 'Norway',
+    lat: 59.91, lon: 10.75, uncertaintyKm: 60, kind: 'public',
+    url: 'https://lg.stw.no/',
+  },
+  // Keep port 443 coverage in both American regions even if 8080 is unavailable.
+  ...LIVE_ANCHORS.filter((a) => a.id === 'vultr-tor-ca' || a.id === 'vultr-scl-cl'),
+];
+
 // Run checks separately from the ordinary plan. In the regional comparison
 // Síminn is measured first and included on both sides of the comparison.
 export function livePlan(query: URLSearchParams) {
+  if (query.has('debug') && query.has('world') && !query.has('sim')) {
+    // Reserve the two existing targets for the comparison so the baseline
+    // stays independent and neither is contacted twice.
+    return {
+      anchors: LIVE_ANCHORS.filter((a) => !international.includes(a)),
+      preferred: undefined,
+      checks: [siminn, ...regions, ...international],
+      comparison: international,
+      parallelChecks: true,
+    };
+  }
   const regional = query.has('is-regions');
   const compare = query.has('debug') && (query.has('is-test') || regional) && !query.has('sim');
   const all = query.has('all');

@@ -25,7 +25,7 @@ afterEach(() => {
 
 describe('runLive', () => {
   it('only enables the comparison on an explicit debug run with a fixed destination', () => {
-    for (const query of ['', 'debug', 'is-test', 'is-regions', 'debug&is-test&sim=Tokyo', 'debug&is-regions&sim']) {
+    for (const query of ['', 'debug', 'is-test', 'is-regions', 'world', 'debug&world&sim', 'debug&is-test&sim=Tokyo', 'debug&is-regions&sim']) {
       const plan = livePlan(new URLSearchParams(query));
       expect(plan.checks).toEqual([]);
       expect(plan.comparison).toEqual([]);
@@ -41,6 +41,59 @@ describe('runLive', () => {
       expect(all.preferred).toBeUndefined();
       expect([...all.anchors, ...all.checks].filter((a) => a.id === check.id)).toHaveLength(1);
     }
+  });
+
+  it('keeps the nine international checks distinct from the baseline and uses fixed destinations', () => {
+    for (const query of ['debug&world=example.org', 'debug&all&world&is-regions']) {
+      const plan = livePlan(new URLSearchParams(query));
+      expect(plan.comparison.map((a) => a.city).sort()).toEqual([
+        'Bergen', 'Buenos Aires', 'Halifax', 'Nuuk', 'Oslo', 'Rome', 'Santiago', 'Toronto', 'Tórshavn',
+      ].sort());
+      expect(plan.checks.filter((a) => !plan.comparison.includes(a)).map((a) => a.provider))
+        .toEqual(['siminn', 'snerpa', 'austurljos']);
+      const all = [...plan.anchors, ...plan.checks];
+      expect(new Set(all.map((a) => a.id)).size).toBe(all.length);
+      for (const a of plan.checks) {
+        expect(a.url).toMatch(/^https:\/\//);
+        expect(a.url).not.toContain('example.org');
+        expect(plan.anchors.some((b) => b.url === a.url)).toBe(false);
+      }
+    }
+  });
+
+  it('keeps all four international 443 results when port 8080 is unavailable', async () => {
+    stubPerf();
+    const plan = livePlan(new URLSearchParams('debug&world'));
+    const failures: string[] = [];
+    const order: string[] = [];
+    let pending = 0;
+    let peak = 0;
+    vi.spyOn(performance, 'getEntriesByName').mockImplementation(() =>
+      [{ requestStart: 1, responseStart: 43 }] as unknown as PerformanceEntryList,
+    );
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = new URL(input);
+      order.push(url.hostname);
+      peak = Math.max(peak, ++pending);
+      await Promise.resolve();
+      pending--;
+      if (url.port === '8080') throw new TypeError('Offline');
+      return new Response(null);
+    }));
+    const results = await new Promise<PingResult[]>((resolve) => {
+      runLive({
+        ...plan,
+        anchors: [makeAnchor('base', 53, -6, 'https://base.example/')],
+        onPing() {}, onFail(a) { failures.push(a.id); },
+        onDone(all) { resolve(all); },
+      });
+    });
+    expect(peak).toBe(3);
+    expect(order.indexOf('speedtest.siminn.is')).toBeGreaterThan(order.lastIndexOf('base.example'));
+    expect(order.lastIndexOf('speedtest.siminn.is')).toBeLessThan(order.findIndex((h) => h.endsWith('ooklaserver.net')));
+    expect(failures).toHaveLength(7);
+    expect(results.filter((r) => plan.comparison.includes(r.anchor)).map((r) => r.anchor.city).sort())
+      .toEqual(['Oslo', 'Rome', 'Santiago', 'Toronto']);
   });
 
   it.each(['available', 'blocked', 'both blocked', 'not selected'])('shares one nearby slot with the ISP probe when %s', async (state) => {
