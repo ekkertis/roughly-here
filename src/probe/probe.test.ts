@@ -25,18 +25,21 @@ afterEach(() => {
 
 describe('runLive', () => {
   it('only enables the comparison on an explicit debug run with a fixed destination', () => {
-    for (const query of ['', 'debug', 'is-test', 'debug&is-test&sim=Tokyo']) {
-      expect(livePlan(new URLSearchParams(query)).comparison).toBeUndefined();
+    for (const query of ['', 'debug', 'is-test', 'is-regions', 'debug&is-test&sim=Tokyo', 'debug&is-regions&sim']) {
+      const plan = livePlan(new URLSearchParams(query));
+      expect(plan.checks).toEqual([]);
+      expect(plan.comparison).toEqual([]);
     }
     const plan = livePlan(new URLSearchParams('debug&is-test=example.org'));
     expect(plan.preferred).toBeUndefined();
-    const check = plan.comparison!;
+    const [check] = plan.comparison;
+    expect(plan.checks).toEqual([check]);
     expect(check.url).toBe('https://speedtest.siminn.is/');
     expect(LIVE_ANCHORS.some((a) => a.id === check.id || a.url === check.url)).toBe(false);
-    for (const query of ['debug&all', 'debug&is-test&all']) {
+    for (const query of ['debug&all', 'debug&is-test&all', 'debug&all&is-test&is-regions']) {
       const all = livePlan(new URLSearchParams(query));
       expect(all.preferred).toBeUndefined();
-      expect([...all.anchors, all.comparison].filter((a) => a?.id === check.id)).toHaveLength(1);
+      expect([...all.anchors, ...all.checks].filter((a) => a.id === check.id)).toHaveLength(1);
     }
   });
 
@@ -101,7 +104,7 @@ describe('runLive', () => {
     const results = await new Promise<PingResult[]>((resolve) => {
       runLive({
         anchors: [base],
-        comparison: check,
+        checks: [check],
         onPing() {},
         onFail(a) { failed.push(a.id); },
         onRefine() { order.push('refine'); },
@@ -114,6 +117,53 @@ describe('runLive', () => {
     expect(order.indexOf('check')).toBeGreaterThan(order.lastIndexOf('base'));
     expect(failed).toEqual(available ? [] : ['check']);
     expect(results.map((r) => r.rttMs)).toEqual(available ? [60, 24] : [60]);
+  });
+
+  it.each([[], [0], [1], [0, 1]].map((blocked) => ({ blocked })))('isolates the regional probes with blocked indexes $blocked', async ({ blocked }) => {
+    stubPerf();
+    const plan = livePlan(new URLSearchParams('debug&is-regions=example.org'));
+    const [siminn, west, east] = plan.checks;
+    expect(plan.comparison).toEqual([west, east]);
+    expect(plan.preferred).toBeUndefined();
+    expect(plan.comparison.map((a) => a.url)).toEqual([
+      'https://speed.snerpa.is.prod.hosts.ooklaserver.net:8080/hello',
+      'https://speedtest.austurljos.is.prod.hosts.ooklaserver.net:8080/hello',
+    ]);
+    const base = makeAnchor('base', 53, -6, 'https://base.example/');
+    const order: string[] = [];
+    const failed: string[] = [];
+    const samples: [string, RequestInit | undefined][] = [];
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(performance, 'getEntriesByName').mockImplementation(() =>
+      [{ requestStart: 1, responseStart: 22 }] as unknown as PerformanceEntryList,
+    );
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const a = [base, ...plan.checks].find((a) => url.startsWith(a.url!))!;
+      order.push(a.id);
+      if (a === west || a === east) {
+        samples.push([url, init]);
+        if (blocked.includes(plan.comparison.indexOf(a))) throw new TypeError('Offline');
+        now += a === west ? 90 : 120;
+      }
+      return new Response(null);
+    }));
+    const results = await new Promise<PingResult[]>((resolve) => {
+      runLive({
+        anchors: [base], checks: plan.checks,
+        onPing() {}, onFail(a) { failed.push(a.id); },
+        onDone(all) { resolve(all); },
+      });
+    });
+    expect(order.indexOf(west.id)).toBeGreaterThan(order.lastIndexOf(siminn.id));
+    expect(order.indexOf(east.id)).toBeGreaterThan(order.lastIndexOf(west.id));
+    for (const [url, init] of samples) {
+      expect(new URL(url).search).toBe('');
+      expect(init).toMatchObject({ method: 'HEAD', cache: 'no-store', credentials: 'omit' });
+    }
+    expect(failed).toEqual(blocked.map((i) => plan.comparison[i].id));
+    expect(results.map((r) => r.rttMs)).toEqual([21, 21, ...[90, 120].filter((_, i) => !blocked.includes(i))]);
   });
 
   it('uses no-cors with browser-valid redirect mode, reports failures, runs stages, updates on faster refine, and finishes', async () => {

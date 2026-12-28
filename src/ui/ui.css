@@ -167,6 +167,18 @@
   font-size: 12px;
 }
 
+.has-comparison .sol-badge {
+  display: block;
+  padding: 7px 10px;
+  border: 1px solid var(--sol-line);
+  border-radius: var(--sol-radius);
+  background: var(--sol-surface);
+  color: var(--sol-text);
+  font-variant-numeric: tabular-nums;
+  white-space: pre-line;
+  text-wrap: balance;
+}
+
 /* ---------- server list ---------- */
 
 .sol-log {

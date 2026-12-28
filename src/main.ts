@@ -53,9 +53,11 @@ import type {
 //   ?lang=<code>    display language override (en | ja | zh-Hans | zh-Hant | ko)
 //   ?debug          adds "Copy measurements" to the Share menu
 //   ?debug&is-test  compare the final fix with a single extra Icelandic timing endpoint
+//   ?debug&is-regions  compare the fix including Síminn with and without two regional servers
 const query = new URLSearchParams(location.search);
-const plan = livePlan(query);
-const { comparison } = plan;
+const { comparison, ...plan } = livePlan(query);
+const checkIds = new Set(plan.checks.map((a) => a.id));
+const comparisonIds = new Set(comparison.map((a) => a.id));
 
 function debugRows(results: PingResult[]) {
   return results.map((r) => ({
@@ -64,6 +66,7 @@ function debugRows(results: PingResult[]) {
     lon: r.anchor.lon,
     u: r.anchor.uncertaintyKm ?? 0,
     rtt: +r.rttMs.toFixed(2),
+    roundTrips: r.anchor.roundTrips,
     tao: r.tao,
     coarseMs: r.coarseMs,
   }));
@@ -460,6 +463,7 @@ async function boot() {
     isSimNote = sim;
     const base = sim ? simNote() : idleNote();
     const coarse = coarseTimerMs > 0 ? t().noteCoarseTimer(coarseTimerMs) : '';
+    uiRoot.classList.toggle('has-comparison', Boolean(comparisonNote));
     ui.setNote([base, coarse, comparisonNote?.()].filter(Boolean).join(' · '));
   };
 
@@ -581,7 +585,7 @@ async function boot() {
     setActiveRun(true);
     resetSoundState();
     // Never carry a previous comparison timing into the next baseline.
-    const prior = accumulate ? accumulatedPings.filter((r) => r.anchor.id !== comparison?.id) : [];
+    const prior = accumulate ? accumulatedPings.filter((r) => !checkIds.has(r.anchor.id)) : [];
     const seed = prior.length ? prior : null;
     const nearOnly = Boolean(live && seed && seed.length >= SEED_MIN_FOR_NEAR_ONLY && !query.has('all'));
     let lastRunDone = 0;
@@ -624,7 +628,7 @@ async function boot() {
           ? nearPlannedCount(plan.anchors.length - ownCount, ownCount)
           : plannedCount(plan.anchors.length - ownCount, ownCount)
       : Math.min(ANCHORS.length, Math.max(1, Math.round(Number(simParams.anchorCount))));
-    if (comparison) total++;
+    total += plan.checks.length;
     ui.setTotal(total);
 
     const onPing = (result: PingResult, all: PingResult[], interim: Estimate, runDone?: number) => {
@@ -661,13 +665,17 @@ async function boot() {
       setStatusKey('done');
       setStageKey('');
       finalResult = { estimate: est, servers: all.length, results: all };
-      if (comparison) {
-        const extra = all.find((r) => r.anchor.id === comparison.id);
-        comparisonNote = () => 'Síminn · —';
-        if (extra) {
-          const baseline = estimate(all.filter((r) => r !== extra));
-          comparisonNote = () => `Síminn ${extra.rttMs.toFixed(1)} ms · ${describeFix(baseline)} → ${describeFix(est)}`;
-        }
+      if (comparison.length) {
+        const timings = plan.checks.map((a) => {
+          const reply = all.find((r) => r.anchor.id === a.id);
+          const label = a.provider === 'siminn' ? 'Síminn' : a.city;
+          return label + '\u00a0' + (reply ? reply.rttMs.toFixed(1) + '\u00a0ms' : '—');
+        }).join(' · ');
+        const original = all.filter((r) => !comparisonIds.has(r.anchor.id));
+        const baseline = original.length && original.length < all.length ? estimate(original) : null;
+        comparisonNote = () => baseline
+          ? `${timings}\n${describeFix(baseline)} → ${describeFix(est)}`
+          : timings;
         setNoteMode(false);
       }
       if (accumulate) {
@@ -833,7 +841,7 @@ async function boot() {
       const rows = debugRows(finalResult.results);
       // Comparison exports are timings only, even after a local GPS check.
       const where =
-        !comparison && opts?.includeTruth !== false && truth
+        !comparison.length && opts?.includeTruth !== false && truth
           ? { lat: +truth.lat.toFixed(1), lon: +truth.lon.toFixed(1) }
           : null;
       if (!navigator.clipboard?.writeText) return Promise.resolve({ text: t().shareMsgMeasErr, error: true });

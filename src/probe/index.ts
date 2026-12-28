@@ -2,6 +2,7 @@
 import type { Anchor, Estimate, PingResult, SimulationRun } from '../types';
 import { estimate, toPingResult } from '../estimator';
 import { haversineKm } from '../geo';
+import { sampleUrl } from './sampleUrl';
 import { NEAR_ROUNDS, pickNear, pickSpread, SAME_PLACE_KM, SCOUTS, SEED_MIN_FOR_NEAR_ONLY } from './plan';
 
 const SAMPLES = 4;
@@ -23,8 +24,8 @@ export interface LiveOptions {
   anchors: Anchor[];
   /** Try a local endpoint alone when the nearby plan selects its same-metro fallback. */
   preferred?: { anchor: Anchor; fallbackId: string };
-  /** Optional diagnostic host timed alone once the standard plan and refinement are complete. */
-  comparison?: Anchor;
+  /** Optional diagnostic hosts, each timed alone after refinement. */
+  checks?: Anchor[];
   /** Optional prior run results to accumulate onto (keeps fastest RTT per anchor). */
   seed?: PingResult[];
   /** Ask every server, not only the planned ones. For checking accuracy (?all), not for visitors. */
@@ -43,10 +44,6 @@ export interface LiveOptions {
   /** A seeded server answered no faster than before; reports progress for the current run. */
   onProgress?(runDone: number): void;
   onDone(all: PingResult[], estimate: Estimate | null): void;
-}
-
-function bust(url: string): string {
-  return url + (url.includes('?') ? '&' : '?') + 'r=' + Math.random().toString(36).slice(2);
 }
 
 function withTimeout(parent: AbortSignal, ms: number): { signal: AbortSignal; done(): void } {
@@ -171,7 +168,7 @@ function createWorkerTimer(): WorkerTimer | null {
 
 /** One timed request. Returns round-trip ms and whether exact Timing-Allow-Origin timing was used. */
 async function timeOnce(url: string, parentSignal: AbortSignal, timeoutMs = TIMEOUT_MS): Promise<TimedSample> {
-  const full = bust(url);
+  const full = sampleUrl(url);
   const { signal, done } = withTimeout(parentSignal, timeoutMs);
   try {
     const t0 = performance.now();
@@ -186,7 +183,8 @@ async function timeOnce(url: string, parentSignal: AbortSignal, timeoutMs = TIME
       signal,
     });
     const wall = performance.now() - t0;
-    const entry = performance.getEntriesByName(full).pop() as PerformanceResourceTiming | undefined;
+    // A reused URL can return a Resource Timing entry for an earlier sample.
+    const entry = full === url ? undefined : performance.getEntriesByName(full).pop() as PerformanceResourceTiming | undefined;
     if (entry && entry.requestStart > 0 && entry.responseStart > entry.requestStart) {
       return { rttMs: entry.responseStart - entry.requestStart, tao: true };
     }
@@ -542,14 +540,16 @@ export function runLive(opts: LiveOptions): SimulationRun {
   rounds()
     .then(refine)
     .then(async () => {
-      const check = opts.comparison;
-      if (!cancelled && last && check?.url && !byId.has(check.id)) await ask([check]);
+      for (const check of opts.checks ?? []) {
+        if (cancelled || !last) break;
+        if (check.url && !byId.has(check.id)) await ask([check]);
+      }
     })
     .then(() => {
       if (cancelled) return;
       if (estDirty && all.length > 0) recompute();
       console.info(
-        `[roughly-here] ${all.length} of ${opts.anchors.length + (opts.comparison ? 1 : 0)} servers asked; fastest:`,
+        `[roughly-here] ${all.length} of ${opts.anchors.length + (opts.checks?.length ?? 0)} servers asked; fastest:`,
         [...all].sort((a, b) => a.rttMs - b.rttMs).slice(0, 5).map((r) => `${r.anchor.city} ${r.rttMs.toFixed(1)}ms`).join(', '),
       );
       opts.onDone(all.slice(), last);

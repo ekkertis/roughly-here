@@ -20,14 +20,33 @@ const siminn: Anchor = {
   url: 'https://speedtest.siminn.is/', uncertaintyKm: 60,
 };
 
-// Reuse a Reykjavik-area slot in normal runs. In comparison mode the original
-// plan stays intact and the new endpoint is measured separately at the end.
+// Both regional HTTPS endpoints send Connection: close even with keep-alive.
+// Model TCP + TLS + HEAD for the estimate, retaining raw times for the hard bounds.
+const regions: Anchor[] = [
+  {
+    id: 'snerpa-isafjordur', provider: 'snerpa', kind: 'public',
+    city: 'Ísafjörður', country: 'Iceland', lat: 66.0751, lon: -23.1212,
+    url: 'https://speed.snerpa.is.prod.hosts.ooklaserver.net:8080/hello',
+    uncertaintyKm: 60, roundTrips: 3,
+  },
+  {
+    id: 'austurljos-egilsstadir', provider: 'austurljos', kind: 'public',
+    city: 'Egilsstaðir', country: 'Iceland', lat: 65.2669, lon: -14.3948,
+    url: 'https://speedtest.austurljos.is.prod.hosts.ooklaserver.net:8080/hello',
+    uncertaintyKm: 60, roundTrips: 3,
+  },
+];
+
+// Run checks separately from the ordinary plan. In the regional comparison
+// Síminn is measured first and included on both sides of the comparison.
 export function livePlan(query: URLSearchParams) {
-  const compare = query.has('debug') && query.has('is-test') && !query.has('sim');
+  const regional = query.has('is-regions');
+  const compare = query.has('debug') && (query.has('is-test') || regional) && !query.has('sim');
   const all = query.has('all');
   return {
     anchors: all && !compare ? [...LIVE_ANCHORS, siminn] : LIVE_ANCHORS,
     preferred: compare || all ? undefined : { anchor: siminn, fallbackId: 'edis-is' },
-    comparison: compare ? siminn : undefined,
+    checks: compare ? (regional ? [siminn, ...regions] : [siminn]) : [],
+    comparison: compare ? (regional ? regions : [siminn]) : [],
   };
 }

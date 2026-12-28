@@ -9,6 +9,7 @@ export const WHOLE_GLOBE_KM = MAX_SURFACE_KM - 115;
 
 export const PROVIDER_NAMES: Record<string, string> = {
   alibaba: 'Alibaba Cloud',
+  austurljos: 'Austurljós',
   aws: 'AWS',
   azure: 'Azure',
   binarylane: 'BinaryLane',
@@ -23,6 +24,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   ovh: 'OVH',
   scaleway: 'Scaleway',
   siminn: 'Síminn',
+  snerpa: 'Snerpa',
   tencent: 'Tencent Cloud',
   vultr: 'Vultr',
   yandex: 'Yandex Cloud',
