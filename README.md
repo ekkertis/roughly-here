@@ -30,7 +30,9 @@ Set `VITE_SITE_URL` in `.env.local` before building for your own domain, or add 
 
 **URL switches:** `?sim=Tokyo` · `?sim=Tokyo&vpn=Amsterdam` · `?2d` · `?lang=ja` (`en`, `ja`, `zh-Hans`, `zh-Hant`, `ko`) · `?debug` · `?debug&all`
 
-For an optional Iceland routing comparison, open `?debug&is-test` and press **Find me**. After the normal run, the browser times an additional HTTPS endpoint at `speedtest.siminn.is` on its own. The badge shows its fastest reply and the nearest city with the estimated range before and after including it. A dash means it did not reply. **Share → Copy measurements** includes timing metadata and omits device coordinates in this mode. Normal runs use the original server list.
+When the nearby plan selects the EDIS endpoint in Iceland, the browser first tries `speedtest.siminn.is` without other probes running. EDIS remains the fallback if Síminn is unreachable. Both share one slot in the plan.
+
+For an Iceland routing comparison, open `?debug&is-test` and press **Find me**. The browser runs the original plan with EDIS, then times Síminn separately. The badge shows its fastest reply and the nearest city with the estimated range before and after including it. A dash means it did not reply. **Share → Copy measurements** includes timing metadata and omits device coordinates in this mode.
 
 ## Privacy
 

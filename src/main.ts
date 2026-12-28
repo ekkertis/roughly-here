@@ -17,7 +17,7 @@ import {
   warmPrior,
 } from './estimator';
 import { simParams } from './estimator/params';
-import { comparisonAnchor, LIVE_ANCHORS } from './anchors';
+import { livePlan } from './anchors';
 import { runLive } from './probe';
 import { mergePingResults } from './probe/merge';
 import { nearPlannedCount, plannedCount, SEED_MIN_FOR_NEAR_ONLY } from './probe/plan';
@@ -54,7 +54,8 @@ import type {
 //   ?debug          adds "Copy measurements" to the Share menu
 //   ?debug&is-test  compare the final fix with a single extra Icelandic timing endpoint
 const query = new URLSearchParams(location.search);
-const comparison = comparisonAnchor(query);
+const plan = livePlan(query);
+const { comparison } = plan;
 
 function debugRows(results: PingResult[]) {
   return results.map((r) => ({
@@ -615,13 +616,13 @@ async function boot() {
     setStatusKey('measuring');
     setStageKey(live ? (nearOnly ? 'narrowing' : 'scanning') : 'measuring');
 
-    const ownCount = LIVE_ANCHORS.filter((a) => a.kind === 'own').length;
+    const ownCount = plan.anchors.filter((a) => a.kind === 'own').length;
     let total = live
       ? query.has('all')
-        ? LIVE_ANCHORS.length
+        ? plan.anchors.length
         : nearOnly
-          ? nearPlannedCount(LIVE_ANCHORS.length - ownCount, ownCount)
-          : plannedCount(LIVE_ANCHORS.length - ownCount, ownCount)
+          ? nearPlannedCount(plan.anchors.length - ownCount, ownCount)
+          : plannedCount(plan.anchors.length - ownCount, ownCount)
       : Math.min(ANCHORS.length, Math.max(1, Math.round(Number(simParams.anchorCount))));
     if (comparison) total++;
     ui.setTotal(total);
@@ -710,8 +711,7 @@ async function boot() {
     if (live) {
       setNoteMode(false);
       run = runLive({
-        anchors: LIVE_ANCHORS,
-        comparison,
+        ...plan,
         seed: seed ?? undefined,
         askAll: query.has('all'),
         onPing,

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Anchor, Estimate, PingResult } from '../types';
 import { runLive } from './index';
-import { comparisonAnchor, LIVE_ANCHORS } from '../anchors';
+import { livePlan, LIVE_ANCHORS } from '../anchors';
+import { toPingResult } from '../estimator';
 
 function makeAnchor(id: string, lat: number, lon: number, url: string): Anchor {
   return { id, city: id, country: 'Test', lat, lon, url, kind: 'public' };
@@ -25,11 +26,61 @@ afterEach(() => {
 describe('runLive', () => {
   it('only enables the comparison on an explicit debug run with a fixed destination', () => {
     for (const query of ['', 'debug', 'is-test', 'debug&is-test&sim=Tokyo']) {
-      expect(comparisonAnchor(new URLSearchParams(query))).toBeUndefined();
+      expect(livePlan(new URLSearchParams(query)).comparison).toBeUndefined();
     }
-    const check = comparisonAnchor(new URLSearchParams('debug&is-test=example.org'))!;
+    const plan = livePlan(new URLSearchParams('debug&is-test=example.org'));
+    expect(plan.preferred).toBeUndefined();
+    const check = plan.comparison!;
     expect(check.url).toBe('https://speedtest.siminn.is/');
     expect(LIVE_ANCHORS.some((a) => a.id === check.id || a.url === check.url)).toBe(false);
+    for (const query of ['debug&all', 'debug&is-test&all']) {
+      const all = livePlan(new URLSearchParams(query));
+      expect(all.preferred).toBeUndefined();
+      expect([...all.anchors, all.comparison].filter((a) => a?.id === check.id)).toHaveLength(1);
+    }
+  });
+
+  it.each(['available', 'blocked', 'both blocked', 'not selected'])('shares one nearby slot with the ISP probe when %s', async (state) => {
+    stubPerf();
+    const plan = livePlan(new URLSearchParams());
+    const pref = plan.preferred!;
+    const fallback = plan.anchors.find((a) => a.id === pref.fallbackId)!;
+    const other = plan.anchors.find((a) => a.id === 'hostkey-rek')!;
+    const seed = ['aws-eu-west-1', 'vultr-lon-gb', 'vultr-man-uk', 'vultr-ams-nl']
+      .map((id) => toPingResult(plan.anchors.find((a) => a.id === id)!, 60, false));
+    const requests: string[] = [];
+    const failed: string[] = [];
+    vi.spyOn(performance, 'getEntriesByName').mockImplementation((url) =>
+      [{ requestStart: 1, responseStart: url.startsWith(pref.anchor.url!) ? 26 : 52 }] as unknown as PerformanceEntryList,
+    );
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const a = [pref.anchor, fallback, other].find((a) => String(input).startsWith(a.url!))!;
+      requests.push(a.id);
+      if (a === pref.anchor && state !== 'available') throw new TypeError('Offline');
+      if (a === fallback && state === 'both blocked') throw new TypeError('Offline');
+      return new Response(null);
+    }));
+    const results = await new Promise<PingResult[]>((resolve) => {
+      runLive({
+        ...plan,
+        anchors: state === 'not selected' ? [other] : [fallback, other],
+        seed,
+        onPing() {},
+        onFail(a) { failed.push(a.id); },
+        onRefine() { requests.push('refine'); },
+        onDone(all) { resolve(all); },
+      });
+    });
+    const extra = state === 'available' ? [pref.anchor.id] : state === 'blocked' ? [fallback.id] : [];
+    expect(results.slice(seed.length).map((r) => r.anchor.id)).toEqual([other.id, ...extra]);
+    expect(failed).toEqual(state === 'both blocked' ? [fallback.id] : []);
+    if (state === 'not selected') expect(requests).not.toContain(pref.anchor.id);
+    else {
+      const initial = requests.slice(0, requests.indexOf('refine'));
+      expect(initial.indexOf(pref.anchor.id)).toBeGreaterThan(initial.lastIndexOf(other.id));
+      if (state === 'available') expect(requests).not.toContain(fallback.id);
+      else expect(initial.indexOf(fallback.id)).toBeGreaterThan(initial.lastIndexOf(pref.anchor.id));
+    }
   });
 
   it.each([true, false])('times the comparison alone after refinement and handles availability=%s', async (available) => {

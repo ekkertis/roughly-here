@@ -21,6 +21,8 @@ const BURST_MAX_SAMPLES = 8;
 
 export interface LiveOptions {
   anchors: Anchor[];
+  /** Try a local endpoint alone when the nearby plan selects its same-metro fallback. */
+  preferred?: { anchor: Anchor; fallbackId: string };
   /** Optional diagnostic host timed alone once the standard plan and refinement are complete. */
   comparison?: Anchor;
   /** Optional prior run results to accumulate onto (keeps fastest RTT per anchor). */
@@ -396,7 +398,8 @@ export function runLive(opts: LiveOptions): SimulationRun {
       try {
         sample = await probe(anchor, runCtl.signal, isCancelled, sampleTimer, getThresholds);
       } catch {
-        if (!cancelled) opts.onFail(anchor);
+        // A preferred host still has its fallback to try in the same slot.
+        if (!cancelled && anchor !== opts.preferred?.anchor) opts.onFail(anchor);
         continue;
       }
       if (cancelled || !Number.isFinite(sample.rttMs) || sample.rttMs <= 0) continue;
@@ -495,6 +498,22 @@ export function runLive(opts: LiveOptions): SimulationRun {
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
     if (!cancelled && estDirty && all.length > 0) recompute();
   };
+  const askNearby = async (n: number) => {
+    if (!last) return;
+    const batch = pickNear(remaining, succeeded, last.center, n, last.calibrated);
+    const pref = opts.preferred;
+    const fallback = pref && batch.find((a) => a.id === pref.fallbackId);
+    if (!pref || !fallback) return ask(batch);
+
+    // Time the preferred host without parallel traffic and keep the same
+    // number of successful measurements in this metro, even on a retry.
+    await ask(batch.filter((a) => a !== fallback));
+    if (cancelled) return;
+    remaining = remaining.filter((a) => a !== fallback);
+    await ask([pref.anchor]);
+    if (!cancelled && !succeeded.includes(pref.anchor)) await ask([fallback]);
+  };
+
   const rounds = async () => {
     const own = remaining.filter((a) => a.kind === 'own');
     if (nearOnly) {
@@ -504,7 +523,7 @@ export function runLive(opts: LiveOptions): SimulationRun {
       if (own.length > 0) await ask(own);
       for (const n of NEAR_ROUNDS) {
         if (cancelled || !last || remaining.length === 0) break;
-        await ask(pickNear(remaining, succeeded, last.center, n, last.calibrated));
+        await askNearby(n);
       }
       return;
     }
@@ -516,7 +535,7 @@ export function runLive(opts: LiveOptions): SimulationRun {
     }
     for (const n of NEAR_ROUNDS) {
       if (cancelled || !last || remaining.length === 0) break;
-      await ask(pickNear(remaining, succeeded, last.center, n, last.calibrated));
+      await askNearby(n);
     }
   };
 

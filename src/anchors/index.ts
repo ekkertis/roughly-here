@@ -14,13 +14,20 @@ export const LIVE_ANCHORS: Anchor[] = [
   ...(publicAnchors as Anchor[]).map((a) => ({ ...a, kind: 'public' as const })),
 ];
 
-// A fixed diagnostic endpoint, only requested after an opt-in comparison run.
-// Keep it out of LIVE_ANCHORS so the baseline and all normal runs are unchanged.
-export function comparisonAnchor(query: URLSearchParams): Anchor | undefined {
-  if (!query.has('debug') || !query.has('is-test') || query.has('sim')) return;
+const siminn: Anchor = {
+  id: 'siminn-rek', provider: 'siminn', kind: 'public',
+  city: 'Reykjavik', country: 'Iceland', lat: 64.13, lon: -21.93,
+  url: 'https://speedtest.siminn.is/', uncertaintyKm: 60,
+};
+
+// Reuse a Reykjavik-area slot in normal runs. In comparison mode the original
+// plan stays intact and the new endpoint is measured separately at the end.
+export function livePlan(query: URLSearchParams) {
+  const compare = query.has('debug') && query.has('is-test') && !query.has('sim');
+  const all = query.has('all');
   return {
-    id: 'siminn-rek', provider: 'siminn', kind: 'public',
-    city: 'Reykjavik', country: 'Iceland', lat: 64.13, lon: -21.93,
-    url: 'https://speedtest.siminn.is/', uncertaintyKm: 60,
+    anchors: all && !compare ? [...LIVE_ANCHORS, siminn] : LIVE_ANCHORS,
+    preferred: compare || all ? undefined : { anchor: siminn, fallbackId: 'edis-is' },
+    comparison: compare ? siminn : undefined,
   };
 }
