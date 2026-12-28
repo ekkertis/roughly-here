@@ -3,6 +3,7 @@ import type { Anchor, Estimate, PingResult, SimulationRun } from '../types';
 import { estimate, toPingResult } from '../estimator';
 import { haversineKm } from '../geo';
 import { sampleUrl } from './sampleUrl';
+import { measurePairs, type MobileTargets, type PairReading } from './mobile';
 import { NEAR_ROUNDS, pickNear, pickSpread, SAME_PLACE_KM, SCOUTS, SEED_MIN_FOR_NEAR_ONLY } from './plan';
 
 const SAMPLES = 4;
@@ -28,6 +29,8 @@ export interface LiveOptions {
   checks?: Anchor[];
   /** For the longer comparison, isolate the first check and bound the rest. */
   parallelChecks?: boolean;
+  mobile?: MobileTargets;
+  onPairing?(): void;
   /** Optional prior run results to accumulate onto (keeps fastest RTT per anchor). */
   seed?: PingResult[];
   /** Ask every server, not only the planned ones. For checking accuracy (?all), not for visitors. */
@@ -45,7 +48,7 @@ export interface LiveOptions {
   onUpdate?(result: PingResult, all: PingResult[], interim: Estimate, runDone?: number): void;
   /** A seeded server answered no faster than before; reports progress for the current run. */
   onProgress?(runDone: number): void;
-  onDone(all: PingResult[], estimate: Estimate | null): void;
+  onDone(all: PingResult[], estimate: Estimate | null, pairs?: PairReading[]): void;
 }
 
 function withTimeout(parent: AbortSignal, ms: number): { signal: AbortSignal; done(): void } {
@@ -557,14 +560,25 @@ export function runLive(opts: LiveOptions): SimulationRun {
         await ask(checks.slice(1).filter((a) => a.url && !byId.has(a.id)), 3);
       }
     })
-    .then(() => {
+    .then(async () => {
       if (cancelled) return;
       if (estDirty && all.length > 0) recompute();
+      let pairs: PairReading[] | undefined;
+      if (opts.mobile && byId.has(opts.mobile.reference.id) && !detectedCoarseMs) {
+        opts.onPairing?.();
+        const budget = withTimeout(runCtl.signal, 6500);
+        try {
+          pairs = await measurePairs(opts.mobile, sampleTimer, budget.signal);
+        } finally {
+          budget.done();
+        }
+      }
+      if (cancelled) return;
       console.info(
         `[roughly-here] ${all.length} of ${opts.anchors.length + (opts.checks?.length ?? 0)} servers asked; fastest:`,
         [...all].sort((a, b) => a.rttMs - b.rttMs).slice(0, 5).map((r) => `${r.anchor.city} ${r.rttMs.toFixed(1)}ms`).join(', '),
       );
-      opts.onDone(all.slice(), last);
+      opts.onDone(all.slice(), last, pairs);
     })
     .catch((err) => {
       if (cancelled) return;

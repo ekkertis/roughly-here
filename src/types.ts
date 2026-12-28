@@ -46,6 +46,10 @@ export interface PingResult {
   tao?: boolean;
   /** Extra timing noise floor (ms) added when browser timer coarsening is detected. */
   coarseMs?: number;
+  /** Optional per-trip time inferred from adjacent measurements. Only for the soft fit. */
+  pairedRttMs?: number;
+  /** Estimated per-trip timing variation in ms across passes in the 4G comparison. */
+  jitterMs?: number;
 }
 
 /**
@@ -163,6 +167,14 @@ export interface UIHandlers {
   onViewportOffset?(fraction: number): void;
 }
 
+export interface MobileDelta {
+  id: string;
+  city: string;
+  count: number;
+  deltaMs: number | null;
+  jitterMs: number | null;
+}
+
 export interface UIHandle {
   setStatus(text: string): void;
   /** total = number of anchors that will be pinged in this run. */
@@ -184,9 +196,9 @@ export interface UIHandle {
   /** Before the first run: the card offers a button to start, and nothing has been asked of any server. */
   setIdle(on: boolean): void;
   /** Small line under the title saying where the data comes from. */
-  setNote(text: string): void;
+  setNote(text: string, warning?: boolean): void;
   /** Per-destination results, including missing replies, in the optional world test. */
-  setCheckResults(checks: Anchor[], results: PingResult[]): void;
+  setCheckResults(checks: Anchor[], results: PingResult[], deltas?: MobileDelta[]): void;
   /** Updates the denominator when unreachable servers are dropped from the run. */
   setTotal(total: number): void;
   /** Short phase label shown during a live measurement. */

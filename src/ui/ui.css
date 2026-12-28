@@ -179,6 +179,21 @@
   text-wrap: balance;
 }
 
+.has-comparison .sol-badge.is-unstable {
+  border-left: 3px solid #f5bf75;
+}
+
+.has-comparison .sol-badge.is-unstable::first-line {
+  color: #f5bf75;
+  font-weight: 600;
+}
+
+.sol-pair-title {
+  color: var(--sol-dim);
+  padding: 8px 10px;
+  font-weight: 600;
+}
+
 .sol-checks {
   margin-top: 4px;
   font-size: 12px;

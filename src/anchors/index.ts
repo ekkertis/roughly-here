@@ -83,12 +83,20 @@ const international: Anchor[] = [
 // Síminn is measured first and included on both sides of the comparison.
 export function livePlan(query: URLSearchParams) {
   if (query.has('debug') && query.has('world') && !query.has('sim')) {
+    // Reserve these hosts even if the early estimate would pick a different region.
+    const mobile = query.has('4g') && !query.has('all') ? {
+      reference: siminn,
+      peers: ['aws-eu-west-1', 'vultr-man-uk', 'vultr-ams-nl']
+        .map((id) => LIVE_ANCHORS.find((a) => a.id === id))
+        .filter((a): a is Anchor => Boolean(a?.url)),
+    } : undefined;
     // Reserve the two existing targets for the comparison so the baseline
     // stays independent and neither is contacted twice.
     return {
-      anchors: LIVE_ANCHORS.filter((a) => !international.includes(a)),
+      anchors: LIVE_ANCHORS.filter((a) => !international.includes(a) && !mobile?.peers.includes(a)),
       preferred: undefined,
-      checks: [siminn, ...regions, ...international],
+      checks: [siminn, ...regions, ...international, ...(mobile?.peers ?? [])],
+      mobile,
       comparison: international,
       parallelChecks: true,
     };

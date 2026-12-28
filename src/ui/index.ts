@@ -21,7 +21,7 @@ function formatRtt(ms: number): string {
   return ms < 10 ? ms.toFixed(1) : formatInt(ms);
 }
 
-export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = false): UIHandle {
+export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = false, mobileMode = false): UIHandle {
   const narrow = typeof matchMedia === 'function' && matchMedia(NARROW_QUERY).matches;
   const isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
@@ -391,7 +391,7 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
     const suffix = waitingRun ? s.cooldownSuffix(cooldownSec) : '';
     startBtn.disabled = waitingRun;
     runBtn.disabled = waitingRun;
-    startBtn.textContent = (medianMode ? 'Mæla þrisvar' : failedTitle ? s.tryAgainBtn : s.startBtn) + suffix;
+    startBtn.textContent = (mobileMode ? 'Hefja 4G-prófun' : medianMode ? 'Mæla þrisvar' : failedTitle ? s.tryAgainBtn : s.startBtn) + suffix;
     runBtn.textContent = (medianMode ? 'Mæla aftur ×3' : s.runAgainBtn) + suffix;
   }
 
@@ -444,6 +444,10 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
       waitingTitle.textContent = failedTitle!;
       waitingSub.textContent = failedDetail || s.failedFallbackDetail;
       startMeta.hidden = true;
+    } else if (showIdle && mobileMode) {
+      waitingTitle.textContent = '4G-prófun í þremur umferðum';
+      waitingSub.textContent = 'Við mælum til Reykjavíkur fyrir og eftir hverja mælingu til Dublin, Manchester og Amsterdam. Þú sérð báðar niðurstöður á sömu gögnum.';
+      startMeta.hidden = false;
     } else if (showIdle) {
       waitingTitle.textContent = medianMode ? 'Þrjár mælingar á sömu tengingu' : s.idleTitle;
       waitingSub.textContent = medianMode
@@ -776,14 +780,26 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
       syncResultState();
     },
 
-    setNote(text: string) {
+    setNote(text: string, warning = false) {
       badge.textContent = text;
+      badge.classList.toggle('is-unstable', warning);
     },
 
-    setCheckResults(checks, results) {
+    setCheckResults(checks, results, deltas) {
       const replies = new Map(results.map((r) => [r.anchor.id, r.rttMs]));
       const rows = el('div', 'sol-check-rows');
       const counts: string[] = [];
+      if (deltas) {
+        rows.append(el('div', 'sol-pair-title', 'Mismunur frá Reykjavík · Fjöldi para'));
+        for (const d of deltas) {
+          const diff = d.deltaMs === null ? '—' : (d.deltaMs > 0 ? '+' : '') + d.deltaMs.toFixed(1) + ' ms';
+          const row = el('div', 'sol-check-row');
+          row.append(el('span', '', d.city), el('span', 'sol-check-port', String(d.count)),
+            el('span', d.deltaMs === null ? 'sol-check-missing' : '', diff));
+          rows.append(row);
+        }
+        rows.append(el('div', 'sol-pair-title', 'Miðgildi svartíma · Port'));
+      }
       for (const port of ['443', '8080']) {
         const group = checks.filter((a) => (new URL(a.url!).port || '443') === port);
         counts.push(`${port} (${group.filter((a) => replies.has(a.id)).length}/${group.length})`);
@@ -796,7 +812,8 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
           rows.appendChild(row);
         }
       }
-      checksPanel.replaceChildren(el('summary', '', ['Mælistaðir', ...counts].join(' · ')), rows);
+      const title = deltas ? '4G · Skoða tímamun og mælistaði' : ['Mælistaðir', ...counts].join(' · ');
+      checksPanel.replaceChildren(el('summary', '', title), rows);
       checksPanel.hidden = false;
     },
 
@@ -888,7 +905,8 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
     empty.textContent = s.noRepliesYet;
     card.setAttribute('aria-label', s.resultAria);
     resultMiniShare.textContent = s.shareBtn;
-    startMeta.textContent = medianMode ? 'Hafðu síðuna opna · Engin GPS-heimild nauðsynleg' : s.startMeta;
+    startMeta.textContent = mobileMode ? 'Hafðu síðuna opna og vertu á sömu tengingu.'
+      : medianMode ? 'Hafðu síðuna opna · Engin GPS-heimild nauðsynleg' : s.startMeta;
     heroLead.textContent = s.heroLead;
     heroLead.title = s.heroLeadTitle;
     pinStat.dt.textContent = s.statPin;

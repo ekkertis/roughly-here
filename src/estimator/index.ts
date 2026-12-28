@@ -489,12 +489,15 @@ function calibrate(
   let minRtt = Infinity;
   for (let i = 0; i < n; i++) {
     const r = results[i];
-    const rtt = r.rttMs / Math.max(1, r.anchor.roundTrips ?? 1);
+    // A signed difference can improve the soft fit, but cannot tighten the
+    // hard disc, cap shared delay or provide grounds to prune a real reply.
+    const rtt = r.pairedRttMs ?? r.rttMs / Math.max(1, r.anchor.roundTrips ?? 1);
     C.rawRtt[i] = r.rttMs;
     C.rtt[i] = rtt;
     C.slackKm[i] = r.anchor.uncertaintyKm ?? 0;
     const baseS0 = r.tao === true ? 1.2 : r.tao === false ? 2.4 : CAL_S0;
     s0[i] = r.coarseMs && Number.isFinite(r.coarseMs) ? Math.max(baseS0, r.coarseMs) : baseS0;
+    if (r.jitterMs) s0[i] = Math.max(s0[i], r.jitterMs);
     if (rtt < minRtt) minRtt = rtt;
   }
   // Seed weights with the full elapsed time. Dividing by a guessed trip
