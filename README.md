@@ -40,6 +40,10 @@ For the international comparison, open `?debug&world`. The arrow compares the sa
 
 This test reserves Toronto and Santiago from the existing pool and adds Nuuk, Tórshavn, Halifax, Bergen, Buenos Aires, Rome and a second provider in Oslo. Síminn runs alone after refinement. The other checks run three at a time with a five-second budget per target. As in the regional test, the Ookla endpoints on port 8080 use a three-round-trip estimate because their HTTPS connections close after each request. Normal runs do not contact these new endpoints.
 
+For a three-pass comparison, open `?debug&world&median` and press **Mæla þrisvar**. Stay on one connection and keep the tab open. This runs the world test three times with at least 15 seconds between starts. Cancel stops the series, including during the pause. The ordinary single-run and accumulation modes remain separate.
+
+The browser keeps the middle RTT for each server that replied on all three passes. It needs at least four common servers. The map and history show one combined estimate. The badge shows the largest separation between the three individual estimates, then the comparison without and with the international targets. Separation measures repeatability and does not indicate distance from the actual device. A `world-median` export contains the combined timings, the separation in km and the IDs of diagnostic targets missing from at least one pass. The three raw runs stay out of the export.
+
 ## Privacy
 
 No cookies, no server-side location logging. All measurements and share cards stay in your browser. Pressing **Compare with GPS** uses the device position locally only (and can be excluded from share cards).

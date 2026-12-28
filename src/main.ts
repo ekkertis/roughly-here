@@ -19,7 +19,7 @@ import {
 import { simParams } from './estimator/params';
 import { livePlan } from './anchors';
 import { runLive } from './probe';
-import { mergePingResults } from './probe/merge';
+import { medianOfThree, mergePingResults } from './probe/merge';
 import { nearPlannedCount, plannedCount, SEED_MIN_FOR_NEAR_ONLY } from './probe/plan';
 import { createLabels } from './labels';
 import { drawCard, reachKm, shareCaption, shareResult } from './share';
@@ -55,9 +55,11 @@ import type {
 //   ?debug&is-test  compare the final fix with a single extra Icelandic timing endpoint
 //   ?debug&is-regions  compare the fix including Síminn with and without two regional servers
 //   ?debug&world  compare the Iceland run with nine extra international measurements
+//   ?debug&world&median  combine common servers across three independent passes
 const query = new URLSearchParams(location.search);
 const { comparison, ...plan } = livePlan(query);
 const world = query.has('world') && comparison.length > 0;
+const medianMode = world && query.has('median') && !query.has('all');
 const checkIds = new Set(plan.checks.map((a) => a.id));
 const comparisonIds = new Set(comparison.map((a) => a.id));
 
@@ -380,7 +382,7 @@ async function boot() {
   let geoGen = 0;
 
   let run: SimulationRun | null = null;
-  let finalResult: { estimate: Estimate; servers: number; results: PingResult[] } | null = null;
+  let finalResult: { estimate: Estimate; servers: number; results: PingResult[]; spreadKm?: number } | null = null;
   let lastVpn: VpnVerdict | null = null;
   let statusKey: 'ready' | 'measuring' | 'refining' | 'done' | 'none' = 'ready';
   let stageKey: '' | 'scanning' | 'narrowing' | 'refining' | 'measuring' = '';
@@ -572,11 +574,19 @@ async function boot() {
     cooldownTimer = window.setInterval(tickCooldown, 250);
   }
 
-  function start() {
+  function start(previous: { results: PingResult[]; center: LatLon }[] = []) {
     const live = simParams.mode !== 'simulated';
     if (live) {
-      if (performance.now() - lastLiveStart < MIN_RUN_GAP_MS) {
+      const wait = MIN_RUN_GAP_MS - (performance.now() - lastLiveStart);
+      if (wait > 0) {
         tickCooldown();
+        if (previous.length) {
+          // Leave the cancel button active during the usual cooldown.
+          comparisonNote = () => `Mæling ${previous.length}/3 búin · Bíð eftir næstu mælingu`;
+          setNoteMode(false);
+          const next = window.setTimeout(() => start(previous), Math.ceil(wait));
+          run = { cancel: () => window.clearTimeout(next) };
+        }
         return;
       }
       lastLiveStart = performance.now();
@@ -613,7 +623,8 @@ async function boot() {
     }
     failedNoServers = false;
     coarseTimerMs = 0;
-    comparisonNote = undefined;
+    comparisonNote = medianMode ? () => `Mæling ${previous.length + 1} af 3` : undefined;
+    if (medianMode) delete (window as unknown as { roughlyHereDebug?: unknown }).roughlyHereDebug;
     ui.setFailed(null);
     ui.setFinal(false);
     ui.setIdle(false);
@@ -645,9 +656,13 @@ async function boot() {
       playRingLock(result.maxKm, { tightest });
       follow(all.length, interim);
     };
-    const finish = (all: PingResult[], est: Estimate | null, showVpn: boolean) => {
+    const finish = (all: PingResult[], est: Estimate | null, showVpn: boolean, spreadKm?: number) => {
       setActiveRun(false);
       if (!est || (seed && lastRunDone === 0)) {
+        if (medianMode) {
+          comparisonNote = () => 'Of fáir sameiginlegir mælistaðir. Prófaðu aftur á sömu tengingu.';
+          setNoteMode(false);
+        }
         setStatusKey('none');
         setStageKey('');
         failedNoServers = true;
@@ -666,7 +681,7 @@ async function boot() {
       ui.setVpn(verdict);
       setStatusKey('done');
       setStageKey('');
-      finalResult = { estimate: est, servers: all.length, results: all };
+      finalResult = { estimate: est, servers: all.length, results: all, spreadKm };
       if (comparison.length) {
         const timings = plan.checks.filter((a) => !world || !comparisonIds.has(a.id)).map((a) => {
           const reply = all.find((r) => r.anchor.id === a.id);
@@ -676,9 +691,11 @@ async function boot() {
         const original = all.filter((r) => !comparisonIds.has(r.anchor.id));
         const baseline = original.length && original.length < all.length ? estimate(original) : null;
         if (world) ui.setCheckResults(plan.checks, all);
-        comparisonNote = () => baseline
-          ? `${timings}\n${describeFix(baseline)} → ${describeFix(est)}`
-          : timings;
+        comparisonNote = () => {
+          const title = spreadKm === undefined ? timings
+            : `Miðgildi · ${all.length} sameiginlegir mælistaðir\nMest ${formatKm(spreadKm)} ${units()} milli punkta`;
+          return baseline ? `${title}\n${describeFix(baseline)} → ${describeFix(est)}` : title;
+        };
         setNoteMode(false);
       }
       if (accumulate) {
@@ -761,7 +778,25 @@ async function boot() {
           ui.setProgress(runDone, total);
         },
         // the IP location check needs a small backend to read the visitor's IP; not built yet
-        onDone: (all, est) => finish(all, est, false),
+        onDone(all, est) {
+          if (!medianMode || !est) return finish(all, est, false);
+          if (previous.length < 2) {
+            start([...previous, { results: all, center: est.center }]);
+            return;
+          }
+          // Only the aggregate belongs in the log, map, history and clipboard.
+          const [a, b] = previous;
+          const common = medianOfThree(a.results, b.results, all);
+          const spread = Math.max(haversineKm(a.center, b.center),
+            haversineKm(a.center, est.center), haversineKm(b.center, est.center));
+          latest = common;
+          ui.reset();
+          ui.seedPings(common);
+          ui.setProgress(common.length, common.length);
+          const combined = common.length >= 4 ? estimate(common) : null;
+          if (!combined) view.reset();
+          finish(common, combined, false, spread);
+        },
       });
     } else {
       setNoteMode(true);
@@ -849,7 +884,12 @@ async function boot() {
           : null;
       if (!navigator.clipboard?.writeText) return Promise.resolve({ text: t().shareMsgMeasErr, error: true });
       const payload = world
-        ? { mode: 'world', run: rows, unavailable: [...checkIds].filter((id) => !rows.some((r) => r.id === id)) }
+        ? {
+            mode: medianMode ? 'world-median' : 'world',
+            spreadKm: finalResult.spreadKm === undefined ? undefined : Math.round(finalResult.spreadKm),
+            run: rows,
+            unavailable: [...checkIds].filter((id) => !rows.some((r) => r.id === id)),
+          }
         : where ? { truth: where, run: rows } : rows;
       return navigator.clipboard.writeText(JSON.stringify(payload)).then(
         () => ({ text: t().shareMsgMeasCopied }),
@@ -861,7 +901,7 @@ async function boot() {
   }
 
   const ui = createUI(uiRoot, {
-    onRun: start,
+    onRun: () => start(),
     onReset: reset,
     onShare: share,
     sharePreview: (opts) =>
@@ -920,7 +960,7 @@ async function boot() {
       ui.setAccumulate(accumulate, accumulatedRuns);
     },
     onViewportOffset: (fraction) => view.setVerticalOffset(fraction),
-  });
+  }, medianMode);
   uiRef = ui;
   ui.setHistory(runHistory);
   onLang(() => {

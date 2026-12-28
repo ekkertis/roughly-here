@@ -21,7 +21,7 @@ function formatRtt(ms: number): string {
   return ms < 10 ? ms.toFixed(1) : formatInt(ms);
 }
 
-export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
+export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = false): UIHandle {
   const narrow = typeof matchMedia === 'function' && matchMedia(NARROW_QUERY).matches;
   const isTouch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
@@ -204,7 +204,8 @@ export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
   accumCheck.addEventListener('change', () => {
     handlers.onToggleAccumulate(accumCheck.checked);
   });
-  legend.append(ramp, legendRingWrap, accumLabel);
+  legend.append(ramp, legendRingWrap);
+  if (!medianMode) legend.append(accumLabel);
 
   const buttons = el('div', 'sol-buttons');
   const shareBtn = el('button', 'sol-btn sol-btn-primary', undefined, { type: 'button', disabled: '' });
@@ -390,8 +391,8 @@ export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
     const suffix = waitingRun ? s.cooldownSuffix(cooldownSec) : '';
     startBtn.disabled = waitingRun;
     runBtn.disabled = waitingRun;
-    startBtn.textContent = (failedTitle ? s.tryAgainBtn : s.startBtn) + suffix;
-    runBtn.textContent = s.runAgainBtn + suffix;
+    startBtn.textContent = (medianMode ? 'Mæla þrisvar' : failedTitle ? s.tryAgainBtn : s.startBtn) + suffix;
+    runBtn.textContent = (medianMode ? 'Mæla aftur ×3' : s.runAgainBtn) + suffix;
   }
 
   function syncLogSummary() {
@@ -444,8 +445,10 @@ export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
       waitingSub.textContent = failedDetail || s.failedFallbackDetail;
       startMeta.hidden = true;
     } else if (showIdle) {
-      waitingTitle.textContent = s.idleTitle;
-      waitingSub.textContent = s.idleSub;
+      waitingTitle.textContent = medianMode ? 'Þrjár mælingar á sömu tengingu' : s.idleTitle;
+      waitingSub.textContent = medianMode
+        ? 'Reiknum staðsetningu út frá miðgildi svartíma hjá þeim þjónum sem svara í öll þrjú skiptin.'
+        : s.idleSub;
       startMeta.hidden = false;
     } else {
       waitingTitle.textContent = stageLabel || s.measuringTitle;
@@ -885,7 +888,7 @@ export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
     empty.textContent = s.noRepliesYet;
     card.setAttribute('aria-label', s.resultAria);
     resultMiniShare.textContent = s.shareBtn;
-    startMeta.textContent = s.startMeta;
+    startMeta.textContent = medianMode ? 'Hafðu síðuna opna · Engin GPS-heimild nauðsynleg' : s.startMeta;
     heroLead.textContent = s.heroLead;
     heroLead.title = s.heroLeadTitle;
     pinStat.dt.textContent = s.statPin;

@@ -114,6 +114,7 @@ const CITY_ROWS: CityRow[] = [
   ['Helsinki', 'Finland', 60.17, 24.94],
   ['Reykjavik', 'Iceland', 64.15, -21.94],
   ['Vestmannaeyjar', 'Iceland', 63.44, -20.27],
+  ['Tórshavn', 'Faroe Islands', 62.0, -6.7833],
   ['Tallinn', 'Estonia', 59.44, 24.75],
   ['Riga', 'Latvia', 56.95, 24.11],
   ['Vilnius', 'Lithuania', 54.69, 25.28],
