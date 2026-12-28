@@ -392,6 +392,32 @@ describe('vpnVerdict', () => {
 });
 
 describe('accuracy upgrades', () => {
+  // Below and above the eight-anchor threshold for anycast pruning.
+  it.each([6, ANCHORS.length])('keeps a guessed trip count soft alongside %i other probes', (count) => {
+    simParams.lastMileMs = 30;
+    const origin = city('Chicago');
+    const remote = { id: 'test-remote', city: 'Tokyo', country: 'Japan', lat: 35.68, lon: 139.69, roundTrips: 3 };
+    // A reused connection can take fewer trips than assumed. Dividing by three
+    // would imply a faster-than-fibre path even before the local delay.
+    const probe = toPingResult(remote, 240, false);
+    const est = estimate([...measure(origin, 3, ANCHORS.slice(0, count)), probe]);
+    expect(est.overheadMs).toBeGreaterThan(20);
+    expect(haversineKm(est.center, origin)).toBeLessThan(350);
+    expect(est.calibrated.some((r) => r.anchor.id === remote.id)).toBe(true);
+  });
+
+  it('resists a group of reused connections with overstated trip counts', () => {
+    simParams.lastMileMs = 30;
+    const origin = city('Chicago');
+    const reused = new Set(['dub', 'lhr', 'cdg', 'fra', 'zrh', 'mxp', 'mad']);
+    const results = measure(origin, 3).map((r) =>
+      reused.has(r.anchor.id) ? toPingResult({ ...r.anchor, roundTrips: 3 }, r.rttMs, false) : r,
+    );
+    const est = estimate(results);
+    expect(est.overheadMs).toBeGreaterThan(20);
+    expect(haversineKm(est.center, origin)).toBeLessThan(350);
+  });
+
   it('prunes an overlapping fast/anycast outlier that pulls the fit away from consensus', () => {
     const chicago = REALISTIC_RUNS[0];
     const poisoned = chicago.results.map((r) =>

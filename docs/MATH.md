@@ -128,10 +128,10 @@ $$
 
 ### Exact 2D Box-Constrained Ridge Least Squares
 
-At each candidate $\mathbf{p}$ satisfying all hard bounds, $o$ is bounded physically by:
+At each feasible candidate $\mathbf{p}$, the physical bound on $o$ uses the full measured time $\text{rtt}_i$. Connection reuse can change the number of trips. Dividing by an assumed count here could force the shared delay to zero even for a probe with negligible statistical weight.
 
 $$
-0 \le o \le o_{\max}(\mathbf{p}) = \max\!\left(0,\ \min_i\!\left[t_i - \beta_{\max}\max(0,\ d_i - u_i)\right]\right)
+0 \le o \le o_{\max}(\mathbf{p}) = \max\!\left(0,\ \min_i\!\left[\text{rtt}_i - \beta_{\max}\max(0,\ d_i - u_i)\right]\right)
 $$
 
 We minimize weighted squared RTT error with a weak Gaussian ridge prior on $k$ (`RIDGE_K = 0.08`, `RIDGE_K0 = 1.45`) to break $(k, o)$ collinearity without penalizing high-overhead links such as LTE, Starlink, or VPNs (`RIDGE_O = 0`):
@@ -144,10 +144,10 @@ The closed-form solution projects $(k, o)$ onto $[k_{\min}, 2.2] \times [0, o_{\
 
 ### Heteroscedastic Variance, De-Clustering & Asymmetric IRLS
 
-Let $t_{r,i} = \max(0, t_i - o)$ be travel time above overhead (raw $t_i$ in Round 0), $u_{\text{ms}, i} = 0.55\, u_i \beta$, and $q_{\text{far}} = 0.005 \cdot \text{clamp}\!\left(\frac{30 - \max(0, t_{\min} - o)}{15},\ 0,\ 1\right)$:
+Let $t_{r,i} = \max(0, t_i - o)$ be travel time above overhead (use the full $\text{rtt}_i$ for the initial noise estimate in Round 0), $u_{\text{ms}, i} = 0.55\, u_i \beta$, and $q_{\text{far}} = 0.005 \cdot \text{clamp}\!\left(\frac{30 - \max(0, t_{\min} - o)}{15},\ 0,\ 1\right)$:
 
 $$
-s_i = \sqrt{\left(s_{0,i} + 0.2\, t_{r,i} + q_{\text{far}}\, t_{r,i}^2\right)^2 + u_{\text{ms},i}^2}\ \cdot\ c_i
+s_i = \sqrt{\left(s_{0,i} + 0.2\, t_{r,i} + q_{\text{far}}\, t_{r,i}^2\right)^2 + u_{\text{ms},i}^2}\ \cdot\ c_i \cdot m_{\text{trips}}
 $$
 
 The smooth Gaussian de-clustering factor $c_i$ prevents dense clusters (such as Western Europe or US East Coast) from dominating global fits (`CLUSTER_KM = 150`):
@@ -156,11 +156,15 @@ $$
 c_i = \left(\max\!\left(1,\ \sum_{j=1}^{n} \tau_j^{\text{trust}} \exp\!\left(-\frac{d_{ij}^2}{2\sigma_c^2}\right)\right)\right)^{0.25}, \qquad \sigma_c = 150\ \text{km}
 $$
 
-Because routing detours and congestion can only *delay* a packet (never accelerate light), Rounds 1–2 apply asymmetric Cauchy down-weighting only to late residuals (`slowTolerance = 1`):
+Rounds 1–2 use Cauchy weights for late replies (`slowTolerance = 1`). An overestimated trip count can make a reply appear early and shrink its estimated noise. These early residuals get a stronger Geman–McClure weight.
 
 $$
-\text{late}_i = \frac{t_i - o - k\,\tau_i}{s_i \cdot \text{slowTolerance}}, \qquad
-\tau_i^{\text{trust}} = \begin{cases} \dfrac{1}{1 + \text{late}_i^2} & \text{if } \text{late}_i > 0 \\ 1 & \text{otherwise} \end{cases}
+z_i = \frac{t_i - o - k\,\tau_i}{s_i \cdot \text{slowTolerance}}, \qquad
+\tau_i^{\text{trust}} = \begin{cases}
+(1 + z_i^2)^{-1} & z_i > 0 \\
+(1 + z_i^2)^{-2} & z_i < 0 \text{ and } \text{roundTrips}_i > 1 \\
+1 & \text{otherwise}
+\end{cases}
 $$
 
 The effective regression weight is $w_i = \tau_i^{\text{trust}} / s_i^2$. After calibration converges, each anchor yields calibrated radial range and standard deviation:
@@ -193,7 +197,7 @@ where $b(\mathbf{p}) \in [0, 1]$ bilinearly interpolates NASA Earth Observatory 
 Two guards protect against mislocated or anycasted endpoints without silently discarding valid anchors:
 
 1. **Pruner 1 (infeasible consensus):** Triggered when $n \ge 6$ and no point on Earth satisfies all hard discs. It maximizes the inside count across the `2°` coarse grid plus tight-anchor centers ($d_{\max,i} < 300\ \text{km}$), breaking ties by capped soft residual cost $\sum_{i \in \text{in}} \min(16, u_i^2)$ rather than raw violation distance. If dropping `1` to `max(1, floor(0.15 * n))` anchors leaves $\ge 5$ consistent anchors, it re-solves once (`allowPrune = false`).
-2. **Pruner 2 (overlapping early/anycast guard):** Triggered when $n \ge 8$ and feasible. For anchors with $d_i > 400\ \text{km}$, fast-side expected noise uses half of `CAL_S1` ($0.1$ instead of $0.2$, since routing noise is right-skewed). Any anchor faster than both $\hat{t}_i - \max(18, 2.8\,s_{\text{fast}})$ and $o + \beta_{\max}\max(0, d_i - u_i) + 3\ \text{ms}$ is tested worst-first and dropped (up to `max(1, floor(0.10 * n))`) only if re-fitting without it confirms it violates its hard disc or falls below $\hat{t}_i' - \max(20, 3.0\,s_{\text{fast}}')$.
+2. **Pruner 2 (overlapping early/anycast guard):** Triggered when $n \ge 8$ and feasible. For anchors with $d_i > 400\ \text{km}$, fast-side expected noise uses half of `CAL_S1` ($0.1$ instead of $0.2$, since routing noise is right-skewed). An anchor with $t_i < \hat{t}_i - \max(18, 2.8\,s_{\text{fast}})$ and $\text{rtt}_i < o + \beta_{\max}\max(0, d_i - u_i) + 3\ \text{ms}$ is tested worst-first and dropped (up to `max(1, floor(0.10 * n))`) only if re-fitting without it confirms it violates its hard disc or falls below $\hat{t}_i' - \max(20, 3.0\,s_{\text{fast}}')$.
 
 ---
 

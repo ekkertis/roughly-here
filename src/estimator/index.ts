@@ -135,9 +135,8 @@ export const tuning = {
    */
   peopleBonus: 1.5,
   /**
-   * Trust slow replies less. A reply can be late for many reasons (a detour, a busy server) but it
-   * can never be early, so a server that looks too slow for where everything else says the visitor is
-   * gets a wider spread. 0 turns this off; smaller values are stricter.
+   * Reduce the weight of late replies (detours, busy servers) and implausibly early
+   * per-trip estimates when the trip count is uncertain. 0 disables this weighting.
    */
   slowTolerance: 1,
   /** Extra path length on the first NEAR_KM of any route, as a share: short routes wander more than long ones. */
@@ -198,6 +197,12 @@ export function simulateRtt(anchor: Anchor, trueLoc: LatLon, rng: () => number):
 
 // ---------- measurement model ----------
 
+// Connection reuse can change between requests, so a guessed trip count
+// increases uncertainty both before and during calibration.
+function tripSpread(anchor: Anchor): number {
+  return (anchor.roundTrips ?? 1) > 1 ? 1.6 : 1;
+}
+
 export function toPingResult(anchor: Anchor, rttMs: number, tao?: boolean, coarseMs?: number): PingResult {
   const safeRtt = Number.isFinite(rttMs) && rttMs > 0 ? rttMs : 0;
   const maxKm = Math.min(MAX_SURFACE_KM, Math.max(0, (safeRtt / 2) * MAX_FIBRE_KM_PER_MS) + (anchor.uncertaintyKm ?? 0));
@@ -205,7 +210,7 @@ export function toPingResult(anchor: Anchor, rttMs: number, tao?: boolean, coars
   const raw = (((safeRtt / trips - TYPICAL_OVERHEAD_MS) / 2) * FIBRE_KM_PER_MS) / TYPICAL_INFLATION;
   const likelyKm = Math.min(maxKm, Math.max(0, raw));
   // a request that spans several round trips tells us less, so widen its spread
-  const sigmaKm = (SIGMA_BASE_KM + SIGMA_PER_KM * likelyKm) * (trips > 1 ? 1.6 : 1);
+  const sigmaKm = (SIGMA_BASE_KM + SIGMA_PER_KM * likelyKm) * tripSpread(anchor);
   const out: PingResult = { anchor, rttMs: safeRtt, maxKm, likelyKm, sigmaKm };
   if (tao !== undefined) out.tao = tao;
   if (coarseMs !== undefined && Number.isFinite(coarseMs) && coarseMs > 0) out.coarseMs = coarseMs;
@@ -263,6 +268,7 @@ const MS_PER_KM = 2 / FIBRE_KM_PER_MS;
 const MAX_MS_PER_KM = 2 / MAX_FIBRE_KM_PER_MS;
 
 interface CalDataFull {
+  rawRtt: Float64Array;
   rtt: Float64Array;
   w: Float64Array;
   slackKm: Float64Array;
@@ -301,8 +307,9 @@ function fitAt(P: Prepared, C: CalDataFull, x: number, y: number, z: number, che
     sy += w * C.rtt[i];
     sxx += w * tt * tt;
     sxy += w * tt * C.rtt[i];
-    // a fixed delay can never exceed what is left after light has made the trip
-    const room = C.rtt[i] - Math.max(0, d - C.slackKm[i]) * MAX_MS_PER_KM;
+    // Only one trip is guaranteed. A guessed trip count must not cap the
+    // shared delay for every other anchor, even when this probe has low weight.
+    const room = C.rawRtt[i] - Math.max(0, d - C.slackKm[i]) * MAX_MS_PER_KM;
     if (room < maxDelay) maxDelay = room;
   }
   const swR = sw + RIDGE_O;
@@ -397,6 +404,7 @@ function calibrate(
   const n = P.n;
   if (n < CAL_MIN_RESULTS) return null;
   const C: CalDataFull = {
+    rawRtt: new Float64Array(n),
     rtt: new Float64Array(n),
     w: new Float64Array(n),
     slackKm: new Float64Array(n),
@@ -425,18 +433,18 @@ function calibrate(
       kernel[j * n + i] = kv;
     }
   }
-  const clusterScale = new Float64Array(n);
-  const updateClusterScale = (weightsArr: Float64Array | null) => {
+  const noiseScale = new Float64Array(n);
+  const updateNoiseScale = (weightsArr: Float64Array | null) => {
     for (let i = 0; i < n; i++) {
       let neighbors = 0;
       const row = i * n;
       for (let j = 0; j < n; j++) {
         neighbors += kernel[row + j] * (weightsArr ? weightsArr[j] : 1);
       }
-      clusterScale[i] = Math.pow(Math.max(1, neighbors), 0.25);
+      noiseScale[i] = tripSpread(results[i].anchor) * Math.pow(Math.max(1, neighbors), 0.25);
     }
   };
-  updateClusterScale(null);
+  updateNoiseScale(null);
 
   const refreshCableDetours = (lat: number, lon: number): void => {
     if (!network || tuning.cableRouting <= 0 || !network.isLand(lat, lon)) {
@@ -482,16 +490,18 @@ function calibrate(
   for (let i = 0; i < n; i++) {
     const r = results[i];
     const rtt = r.rttMs / Math.max(1, r.anchor.roundTrips ?? 1);
+    C.rawRtt[i] = r.rttMs;
     C.rtt[i] = rtt;
     C.slackKm[i] = r.anchor.uncertaintyKm ?? 0;
     const baseS0 = r.tao === true ? 1.2 : r.tao === false ? 2.4 : CAL_S0;
     s0[i] = r.coarseMs && Number.isFinite(r.coarseMs) ? Math.max(baseS0, r.coarseMs) : baseS0;
     if (rtt < minRtt) minRtt = rtt;
   }
-  // Use raw RTT in round 0 so uncalibrated noise stays soft until IRLS locks onto the right basin.
+  // Seed weights with the full elapsed time. Dividing by a guessed trip
+  // count could give a remote anchor high weight before we have a fit.
   for (let i = 0; i < n; i++) {
     const uMs = UNCERTAINTY_WEIGHT * C.slackKm[i] * MS_PER_KM;
-    const s = Math.hypot(s0[i] + CAL_S1 * C.rtt[i], uMs) * clusterScale[i];
+    const s = Math.hypot(s0[i] + CAL_S1 * C.rawRtt[i], uMs) * noiseScale[i];
     C.w[i] = 1 / (s * s);
     C.syy += C.w[i] * C.rtt[i] * C.rtt[i];
   }
@@ -499,7 +509,14 @@ function calibrate(
   const farQuadGate = (o: number) =>
     Math.max(0, Math.min(1, (CAL_FAR_GATE_HI_MS - Math.max(0, minRtt - o)) / (CAL_FAR_GATE_HI_MS - CAL_FAR_GATE_LO_MS)));
 
-  /** How much each result's weight has been cut for being slower than the rest imply (1 = not at all). */
+  // A guessed count can make a sample look too fast AND shrink its modelled
+  // noise. Use a stronger (Geman–McClure) weight for those early residuals.
+  const residualTrust = (i: number, residual: number): number => {
+    if (residual <= 0 && (results[i].anchor.roundTrips ?? 1) <= 1) return 1;
+    const z = residual / tuning.slowTolerance;
+    const w = 1 / (1 + z * z);
+    return z < 0 ? w * w : w;
+  };
   const trust = new Float64Array(n).fill(1);
   let rawBest = Infinity;
   let rawBo = 0;
@@ -570,7 +587,7 @@ function calibrate(
       const py = cl0 * Math.sin(bLon * DEG);
       const pz = Math.sin(bLat * DEG);
       const farQuad = CAL_FAR_QUAD * farQuadGate(bo);
-      // Refresh IRLS trust weights before updating clusterScale and cable detours.
+      // Refresh IRLS trust weights before updating noiseScale and cable detours.
       if (tuning.slowTolerance > 0) {
         for (let i = 0; i < n; i++) {
           let dot = px * P.ax[i] + py * P.ay[i] + pz * P.az[i];
@@ -579,17 +596,16 @@ function calibrate(
           const tt = (d + C.excessKm[i] + tuning.nearExtra * (d < NEAR_KM ? d : NEAR_KM)) * MS_PER_KM;
           const tr = Math.max(0, C.rtt[i] - bo);
           const uMs = UNCERTAINTY_WEIGHT * C.slackKm[i] * MS_PER_KM;
-          const st = Math.hypot(s0[i] + CAL_S1 * tr + farQuad * tr * tr, uMs) * clusterScale[i];
-          const late = (C.rtt[i] - bo - bk * tt) / st / tuning.slowTolerance;
-          trust[i] = late > 0 ? 1 / (1 + late * late) : 1;
+          const st = Math.hypot(s0[i] + CAL_S1 * tr + farQuad * tr * tr, uMs) * noiseScale[i];
+          trust[i] = residualTrust(i, (C.rtt[i] - bo - bk * tt) / st);
         }
-        updateClusterScale(trust);
+        updateNoiseScale(trust);
       }
       C.syy = 0;
       for (let i = 0; i < n; i++) {
         const tr = Math.max(0, C.rtt[i] - bo);
         const uMs = UNCERTAINTY_WEIGHT * C.slackKm[i] * MS_PER_KM;
-        const st = Math.hypot(s0[i] + CAL_S1 * tr + farQuad * tr * tr, uMs) * clusterScale[i];
+        const st = Math.hypot(s0[i] + CAL_S1 * tr + farQuad * tr * tr, uMs) * noiseScale[i];
         C.w[i] = (1 / (st * st)) * trust[i];
         C.syy += C.w[i] * C.rtt[i] * C.rtt[i];
       }
@@ -640,11 +656,10 @@ function calibrate(
       const tt = (d + C.excessKm[i] + tuning.nearExtra * (d < NEAR_KM ? d : NEAR_KM)) * MS_PER_KM;
       const tr = Math.max(0, C.rtt[i] - bo);
       const uMs = UNCERTAINTY_WEIGHT * C.slackKm[i] * MS_PER_KM;
-      const st = Math.hypot(s0[i] + CAL_S1 * tr + finalFarQuad * tr * tr, uMs) * clusterScale[i];
-      const late = (C.rtt[i] - bo - bk * tt) / st / tuning.slowTolerance;
-      trust[i] = late > 0 ? 1 / (1 + late * late) : 1;
+      const st = Math.hypot(s0[i] + CAL_S1 * tr + finalFarQuad * tr * tr, uMs) * noiseScale[i];
+      trust[i] = residualTrust(i, (C.rtt[i] - bo - bk * tt) / st);
     }
-    updateClusterScale(trust);
+    updateNoiseScale(trust);
   }
   const perKm = bk * MS_PER_KM;
   const calibrated: PingResult[] = new Array(n);
@@ -656,7 +671,7 @@ function calibrate(
     const near = path < nearScale * NEAR_KM;
     const likely = Math.min(r.maxKm, Math.max(0, near ? path / nearScale : path - tuning.nearExtra * NEAR_KM));
     const uMs = UNCERTAINTY_WEIGHT * C.slackKm[i] * MS_PER_KM;
-    const st = Math.hypot(s0[i] + CAL_S1 * tr + finalFarQuad * tr * tr, uMs) * clusterScale[i];
+    const st = Math.hypot(s0[i] + CAL_S1 * tr + finalFarQuad * tr * tr, uMs) * noiseScale[i];
     const sigma = st / perKm / (near ? nearScale : 1) / Math.sqrt(trust[i]);
     calibrated[i] = { ...r, likelyKm: likely, sigmaKm: sigma };
     P.likely[i] = likely;
@@ -1019,7 +1034,7 @@ function estimateCore(results: PingResult[], allowPrune: boolean): Estimate {
       // Fast-side spread uses half of CAL_S1 because routing noise is right-skewed (detours slow, fiber never fast).
       const baseSt = Math.hypot(CAL_S0 + 0.1 * Math.max(0, expectedMs - cal.overheadMs), uMs);
       const minPhysMs = Math.max(0, d - (r.anchor.uncertaintyKm ?? 0)) * MAX_MS_PER_KM + cal.overheadMs;
-      if (rtt < expectedMs - Math.max(18, 2.8 * baseSt) && rtt < minPhysMs + 3) {
+      if (rtt < expectedMs - Math.max(18, 2.8 * baseSt) && r.rttMs < minPhysMs + 3) {
         suspects.push({ idx: i, z: (expectedMs - rtt) / baseSt });
       }
     }
