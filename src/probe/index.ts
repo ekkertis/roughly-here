@@ -21,6 +21,8 @@ const BURST_MAX_SAMPLES = 8;
 
 export interface LiveOptions {
   anchors: Anchor[];
+  /** Optional diagnostic host timed alone once the standard plan and refinement are complete. */
+  comparison?: Anchor;
   /** Optional prior run results to accumulate onto (keeps fastest RTT per anchor). */
   seed?: PingResult[];
   /** Ask every server, not only the planned ones. For checking accuracy (?all), not for visitors. */
@@ -520,11 +522,15 @@ export function runLive(opts: LiveOptions): SimulationRun {
 
   rounds()
     .then(refine)
+    .then(async () => {
+      const check = opts.comparison;
+      if (!cancelled && last && check?.url && !byId.has(check.id)) await ask([check]);
+    })
     .then(() => {
       if (cancelled) return;
       if (estDirty && all.length > 0) recompute();
       console.info(
-        `[roughly-here] ${all.length} of ${opts.anchors.length} servers asked; fastest:`,
+        `[roughly-here] ${all.length} of ${opts.anchors.length + (opts.comparison ? 1 : 0)} servers asked; fastest:`,
         [...all].sort((a, b) => a.rttMs - b.rttMs).slice(0, 5).map((r) => `${r.anchor.city} ${r.rttMs.toFixed(1)}ms`).join(', '),
       );
       opts.onDone(all.slice(), last);

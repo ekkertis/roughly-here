@@ -13,3 +13,14 @@ export const LIVE_ANCHORS: Anchor[] = [
   ...(ownAnchors as Anchor[]).map((a) => ({ ...a, kind: 'own' as const })),
   ...(publicAnchors as Anchor[]).map((a) => ({ ...a, kind: 'public' as const })),
 ];
+
+// A fixed diagnostic endpoint, only requested after an opt-in comparison run.
+// Keep it out of LIVE_ANCHORS so the baseline and all normal runs are unchanged.
+export function comparisonAnchor(query: URLSearchParams): Anchor | undefined {
+  if (!query.has('debug') || !query.has('is-test') || query.has('sim')) return;
+  return {
+    id: 'siminn-rek', provider: 'siminn', kind: 'public',
+    city: 'Reykjavik', country: 'Iceland', lat: 64.13, lon: -21.93,
+    url: 'https://speedtest.siminn.is/', uncertaintyKm: 60,
+  };
+}

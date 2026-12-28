@@ -22,6 +22,7 @@ export const PROVIDER_NAMES: Record<string, string> = {
   oracle: 'Oracle Cloud',
   ovh: 'OVH',
   scaleway: 'Scaleway',
+  siminn: 'Síminn',
   tencent: 'Tencent Cloud',
   vultr: 'Vultr',
   yandex: 'Yandex Cloud',

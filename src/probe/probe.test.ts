@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Anchor, Estimate, PingResult } from '../types';
 import { runLive } from './index';
+import { comparisonAnchor, LIVE_ANCHORS } from '../anchors';
 
 function makeAnchor(id: string, lat: number, lon: number, url: string): Anchor {
   return { id, city: id, country: 'Test', lat, lon, url, kind: 'public' };
@@ -22,6 +23,48 @@ afterEach(() => {
 });
 
 describe('runLive', () => {
+  it('only enables the comparison on an explicit debug run with a fixed destination', () => {
+    for (const query of ['', 'debug', 'is-test', 'debug&is-test&sim=Tokyo']) {
+      expect(comparisonAnchor(new URLSearchParams(query))).toBeUndefined();
+    }
+    const check = comparisonAnchor(new URLSearchParams('debug&is-test=example.org'))!;
+    expect(check.url).toBe('https://speedtest.siminn.is/');
+    expect(LIVE_ANCHORS.some((a) => a.id === check.id || a.url === check.url)).toBe(false);
+  });
+
+  it.each([true, false])('times the comparison alone after refinement and handles availability=%s', async (available) => {
+    stubPerf();
+    const order: string[] = [];
+    const failed: string[] = [];
+    const base = makeAnchor('base', 53, -6, 'https://base.example/');
+    const check = makeAnchor('check', 64, -22, 'https://check.example/');
+    vi.spyOn(performance, 'getEntriesByName').mockImplementation((url) =>
+      [{ requestStart: 10, responseStart: url.includes('check.example') ? 34 : 70 }] as unknown as PerformanceEntryList,
+    );
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const isCheck = String(input).startsWith(check.url!);
+      order.push(isCheck ? 'check' : 'base');
+      if (isCheck && !available) throw new TypeError('Offline');
+      return new Response(null);
+    }));
+    const results = await new Promise<PingResult[]>((resolve) => {
+      runLive({
+        anchors: [base],
+        comparison: check,
+        onPing() {},
+        onFail(a) { failed.push(a.id); },
+        onRefine() { order.push('refine'); },
+        onDone(all) { resolve(all); },
+      });
+    });
+
+    expect(order.indexOf('refine')).toBeGreaterThan(-1);
+    expect(order.lastIndexOf('base')).toBeGreaterThan(order.indexOf('refine'));
+    expect(order.indexOf('check')).toBeGreaterThan(order.lastIndexOf('base'));
+    expect(failed).toEqual(available ? [] : ['check']);
+    expect(results.map((r) => r.rttMs)).toEqual(available ? [60, 24] : [60]);
+  });
+
   it('uses no-cors with browser-valid redirect mode, reports failures, runs stages, updates on faster refine, and finishes', async () => {
     stubPerf();
     const seenModes = new Set<RequestMode | undefined>();

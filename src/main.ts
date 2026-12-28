@@ -17,7 +17,7 @@ import {
   warmPrior,
 } from './estimator';
 import { simParams } from './estimator/params';
-import { LIVE_ANCHORS } from './anchors';
+import { comparisonAnchor, LIVE_ANCHORS } from './anchors';
 import { runLive } from './probe';
 import { mergePingResults } from './probe/merge';
 import { nearPlannedCount, plannedCount, SEED_MIN_FOR_NEAR_ONLY } from './probe/plan';
@@ -32,7 +32,8 @@ import { FIBRE_KM_PER_MS, haversineKm, latLonToVec3, vec3ToLatLon } from './geo'
 import { attachTruthToLatest, clearHistory, loadHistory, recordRun } from './history';
 import { playFinish, playRingLock, resetSoundState } from './sound';
 import { onLang, t } from './i18n';
-import { onUnits } from './units';
+import { onUnits, units } from './units';
+import { formatKm } from './ui/format';
 import type { SceneView } from './fallback2d';
 import type {
   Estimate,
@@ -51,7 +52,22 @@ import type {
 //   ?2d             force the 2D canvas globe fallback (same path used when WebGL is unavailable)
 //   ?lang=<code>    display language override (en | ja | zh-Hans | zh-Hant | ko)
 //   ?debug          adds "Copy measurements" to the Share menu
+//   ?debug&is-test  compare the final fix with a single extra Icelandic timing endpoint
 const query = new URLSearchParams(location.search);
+const comparison = comparisonAnchor(query);
+
+function debugRows(results: PingResult[]) {
+  return results.map((r) => ({
+    id: r.anchor.id,
+    lat: r.anchor.lat,
+    lon: r.anchor.lon,
+    u: r.anchor.uncertaintyKm ?? 0,
+    rtt: +r.rttMs.toFixed(2),
+    tao: r.tao,
+    coarseMs: r.coarseMs,
+  }));
+}
+
 const force2d = query.has('2d');
 if (query.has('sim')) {
   simParams.mode = 'simulated';
@@ -437,11 +453,13 @@ async function boot() {
               : '',
     );
   };
+  let comparisonNote: (() => string) | undefined;
+  const describeFix = (e: Estimate) => `${e.nearestCity.name} (${formatKm(reachKm(e))} ${units()})`;
   const setNoteMode = (sim: boolean) => {
     isSimNote = sim;
     const base = sim ? simNote() : idleNote();
     const coarse = coarseTimerMs > 0 ? t().noteCoarseTimer(coarseTimerMs) : '';
-    ui.setNote(base && coarse ? `${base} · ${coarse}` : base || coarse);
+    ui.setNote([base, coarse, comparisonNote?.()].filter(Boolean).join(' · '));
   };
 
   function idealDistance(est: Estimate): number {
@@ -561,7 +579,9 @@ async function boot() {
     geoGen++;
     setActiveRun(true);
     resetSoundState();
-    const seed = accumulate && accumulatedPings.length > 0 ? accumulatedPings.slice() : null;
+    // Never carry a previous comparison timing into the next baseline.
+    const prior = accumulate ? accumulatedPings.filter((r) => r.anchor.id !== comparison?.id) : [];
+    const seed = prior.length ? prior : null;
     const nearOnly = Boolean(live && seed && seed.length >= SEED_MIN_FOR_NEAR_ONLY && !query.has('all'));
     let lastRunDone = 0;
     let tightestKm = seed ? Math.min(...seed.map((r) => r.maxKm)) : Infinity;
@@ -586,6 +606,7 @@ async function boot() {
     }
     failedNoServers = false;
     coarseTimerMs = 0;
+    comparisonNote = undefined;
     ui.setFailed(null);
     ui.setFinal(false);
     ui.setIdle(false);
@@ -602,6 +623,7 @@ async function boot() {
           ? nearPlannedCount(LIVE_ANCHORS.length - ownCount, ownCount)
           : plannedCount(LIVE_ANCHORS.length - ownCount, ownCount)
       : Math.min(ANCHORS.length, Math.max(1, Math.round(Number(simParams.anchorCount))));
+    if (comparison) total++;
     ui.setTotal(total);
 
     const onPing = (result: PingResult, all: PingResult[], interim: Estimate, runDone?: number) => {
@@ -638,6 +660,15 @@ async function boot() {
       setStatusKey('done');
       setStageKey('');
       finalResult = { estimate: est, servers: all.length, results: all };
+      if (comparison) {
+        const extra = all.find((r) => r.anchor.id === comparison.id);
+        comparisonNote = () => 'Síminn · —';
+        if (extra) {
+          const baseline = estimate(all.filter((r) => r !== extra));
+          comparisonNote = () => `Síminn ${extra.rttMs.toFixed(1)} ms · ${describeFix(baseline)} → ${describeFix(est)}`;
+        }
+        setNoteMode(false);
+      }
       if (accumulate) {
         accumulatedPings = all.slice();
         accumulatedRuns = seed ? accumulatedRuns + 1 : 1;
@@ -663,13 +694,7 @@ async function boot() {
       ui.setFinal(true);
       // ?debug leaves the raw timings where a test script can read them
       if (query.has('debug')) {
-        (window as unknown as { roughlyHereDebug?: unknown }).roughlyHereDebug = all.map((r) => ({
-          id: r.anchor.id,
-          lat: r.anchor.lat,
-          lon: r.anchor.lon,
-          u: r.anchor.uncertaintyKm ?? 0,
-          rtt: +r.rttMs.toFixed(2),
-        }));
+        (window as unknown as { roughlyHereDebug?: unknown }).roughlyHereDebug = debugRows(all);
       }
       ui.setShareable(true);
       ui.setRecenterVisible(true);
@@ -686,6 +711,7 @@ async function boot() {
       setNoteMode(false);
       run = runLive({
         anchors: LIVE_ANCHORS,
+        comparison,
         seed: seed ?? undefined,
         askAll: query.has('all'),
         onPing,
@@ -787,6 +813,7 @@ async function boot() {
     ui.reset();
     failedNoServers = false;
     coarseTimerMs = 0;
+    comparisonNote = undefined;
     ui.setFailed(null);
     ui.setFinal(false);
     setStageKey('');
@@ -803,16 +830,10 @@ async function boot() {
   ): Promise<ShareFeedback> {
     if (!finalResult) return Promise.resolve({ text: '' });
     if (action === 'data') {
-      const rows = finalResult.results.map((r) => ({
-        id: r.anchor.id,
-        lat: r.anchor.lat,
-        lon: r.anchor.lon,
-        u: r.anchor.uncertaintyKm ?? 0,
-        rtt: +r.rttMs.toFixed(2),
-      }));
-      // if the visitor checked their location and opted to include it, round to a tenth of a degree (~10 km)
+      const rows = debugRows(finalResult.results);
+      // Comparison exports are timings only, even after a local GPS check.
       const where =
-        opts?.includeTruth !== false && truth
+        !comparison && opts?.includeTruth !== false && truth
           ? { lat: +truth.lat.toFixed(1), lon: +truth.lon.toFixed(1) }
           : null;
       if (!navigator.clipboard?.writeText) return Promise.resolve({ text: t().shareMsgMeasErr, error: true });
@@ -895,7 +916,10 @@ async function boot() {
     if (failedNoServers) ui.setFailed(t().failedTitle, t().failedDetail);
     wake();
   });
-  onUnits(() => wake());
+  onUnits(() => {
+    if (comparisonNote) setNoteMode(isSimNote);
+    wake();
+  });
 
   // A real run asks other people's servers for replies, so it waits for the visitor to press the
   // button: a crawler or a link preview loading the page then costs those servers nothing.
