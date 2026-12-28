@@ -2488,5 +2488,25 @@
     "lon": 6.14,
     "url": "https://switzerlandwest.api.cognitive.microsoft.com/",
     "uncertaintyKm": 150
+  },
+  {
+    "id": "hostkey-rek",
+    "provider": "hostkey",
+    "city": "Reykjavik",
+    "country": "Iceland",
+    "lat": 64.15,
+    "lon": -21.94,
+    "url": "https://spd-icsrv.hostkey.com/",
+    "uncertaintyKm": 60
+  },
+  {
+    "id": "edis-is",
+    "provider": "edis",
+    "city": "Hafnarfjörður",
+    "country": "Iceland",
+    "lat": 64.056,
+    "lon": -21.965,
+    "url": "https://is.edisglobal.com/",
+    "uncertaintyKm": 10
   }
 ]

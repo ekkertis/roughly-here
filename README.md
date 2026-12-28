@@ -8,7 +8,7 @@ Finds roughly where you are using only how long servers around the world take to
 
 ## How it works
 
-1. Your browser sends lightweight `HEAD` requests to ~56 staged servers picked from 238 commercial cloud endpoints across 43 countries.
+1. Your browser sends lightweight `HEAD` requests to ~56 staged servers picked from 240 commercial cloud endpoints across 44 countries.
 2. Light in fiber travels at ~200 km/ms, so each round-trip time puts a hard upper bound on your distance from that server. You must lie inside every circle.
 3. Within the overlap, the estimator solves jointly for your location and your connection's fixed local delay (like a GPS clock offset).
 

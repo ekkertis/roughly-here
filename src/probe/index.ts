@@ -502,7 +502,7 @@ export function runLive(opts: LiveOptions): SimulationRun {
       if (own.length > 0) await ask(own);
       for (const n of NEAR_ROUNDS) {
         if (cancelled || !last || remaining.length === 0) break;
-        await ask(pickNear(remaining, succeeded, last.center, n));
+        await ask(pickNear(remaining, succeeded, last.center, n, last.calibrated));
       }
       return;
     }
@@ -514,7 +514,7 @@ export function runLive(opts: LiveOptions): SimulationRun {
     }
     for (const n of NEAR_ROUNDS) {
       if (cancelled || !last || remaining.length === 0) break;
-      await ask(pickNear(remaining, succeeded, last.center, n));
+      await ask(pickNear(remaining, succeeded, last.center, n, last.calibrated));
     }
   };
 
