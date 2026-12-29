@@ -19,7 +19,8 @@ import {
 import { simParams } from './estimator/params';
 import { livePlan } from './anchors';
 import { runLive } from './probe';
-import { mergePingResults } from './probe/merge';
+import { medianOfThree, mergePingResults } from './probe/merge';
+import { mobileFit, WIDE_SPREAD_KM, type PairReading } from './probe/mobile';
 import { nearPlannedCount, plannedCount, SEED_MIN_FOR_NEAR_ONLY } from './probe/plan';
 import { createLabels } from './labels';
 import { drawCard, reachKm, shareCaption, shareResult } from './share';
@@ -38,6 +39,7 @@ import type { SceneView } from './fallback2d';
 import type {
   Estimate,
   LatLon,
+  MobileDelta,
   PingResult,
   ShareAction,
   ShareFeedback,
@@ -55,9 +57,13 @@ import type {
 //   ?debug&is-test  compare the final fix with a single extra Icelandic timing endpoint
 //   ?debug&is-regions  compare the fix including Síminn with and without two regional servers
 //   ?debug&world  compare the Iceland run with nine extra international measurements
+//   ?debug&world&median  combine common servers across three independent passes
+//   ?debug&world&4g  compare the median with interleaved 4G timings
 const query = new URLSearchParams(location.search);
 const { comparison, ...plan } = livePlan(query);
 const world = query.has('world') && comparison.length > 0;
+const medianMode = Boolean(plan.mobile) || (world && query.has('median') && !query.has('all'));
+type MobileReport = { deltas: MobileDelta[]; applied: boolean; baseline: Estimate };
 const checkIds = new Set(plan.checks.map((a) => a.id));
 const comparisonIds = new Set(comparison.map((a) => a.id));
 
@@ -71,6 +77,8 @@ function debugRows(results: PingResult[]) {
     roundTrips: r.anchor.roundTrips,
     tao: r.tao,
     coarseMs: r.coarseMs,
+    pairedRttMs: r.pairedRttMs === undefined ? undefined : +r.pairedRttMs.toFixed(2),
+    jitterMs: r.jitterMs === undefined ? undefined : +r.jitterMs.toFixed(2),
   }));
 }
 
@@ -380,7 +388,9 @@ async function boot() {
   let geoGen = 0;
 
   let run: SimulationRun | null = null;
-  let finalResult: { estimate: Estimate; servers: number; results: PingResult[] } | null = null;
+  let finalResult: {
+    estimate: Estimate; servers: number; results: PingResult[]; spreadKm?: number; mobile?: MobileReport;
+  } | null = null;
   let lastVpn: VpnVerdict | null = null;
   let statusKey: 'ready' | 'measuring' | 'refining' | 'done' | 'none' = 'ready';
   let stageKey: '' | 'scanning' | 'narrowing' | 'refining' | 'measuring' = '';
@@ -466,7 +476,8 @@ async function boot() {
     const base = sim ? simNote() : idleNote();
     const coarse = coarseTimerMs > 0 ? t().noteCoarseTimer(coarseTimerMs) : '';
     uiRoot.classList.toggle('has-comparison', Boolean(comparisonNote));
-    ui.setNote([base, coarse, comparisonNote?.()].filter(Boolean).join(' · '));
+    ui.setNote([base, coarse, comparisonNote?.()].filter(Boolean).join(' · '),
+      (finalResult?.spreadKm ?? 0) > WIDE_SPREAD_KM || finalResult?.mobile?.applied === false);
   };
 
   function idealDistance(est: Estimate): number {
@@ -572,11 +583,19 @@ async function boot() {
     cooldownTimer = window.setInterval(tickCooldown, 250);
   }
 
-  function start() {
+  function start(previous: { results: PingResult[]; center: LatLon; pairs: PairReading[] }[] = []) {
     const live = simParams.mode !== 'simulated';
     if (live) {
-      if (performance.now() - lastLiveStart < MIN_RUN_GAP_MS) {
+      const wait = MIN_RUN_GAP_MS - (performance.now() - lastLiveStart);
+      if (wait > 0) {
         tickCooldown();
+        if (previous.length) {
+          // Leave the cancel button active during the usual cooldown.
+          comparisonNote = () => `Mæling ${previous.length}/3 búin · Bíð eftir næstu mælingu`;
+          setNoteMode(false);
+          const next = window.setTimeout(() => start(previous), Math.ceil(wait));
+          run = { cancel: () => window.clearTimeout(next) };
+        }
         return;
       }
       lastLiveStart = performance.now();
@@ -613,7 +632,8 @@ async function boot() {
     }
     failedNoServers = false;
     coarseTimerMs = 0;
-    comparisonNote = undefined;
+    comparisonNote = medianMode ? () => `Mæling ${previous.length + 1} af 3` : undefined;
+    if (medianMode) delete (window as unknown as { roughlyHereDebug?: unknown }).roughlyHereDebug;
     ui.setFailed(null);
     ui.setFinal(false);
     ui.setIdle(false);
@@ -645,9 +665,13 @@ async function boot() {
       playRingLock(result.maxKm, { tightest });
       follow(all.length, interim);
     };
-    const finish = (all: PingResult[], est: Estimate | null, showVpn: boolean) => {
+    const finish = (all: PingResult[], est: Estimate | null, showVpn: boolean, spreadKm?: number, mobile?: MobileReport) => {
       setActiveRun(false);
       if (!est || (seed && lastRunDone === 0)) {
+        if (medianMode) {
+          comparisonNote = () => 'Of fáir sameiginlegir mælistaðir. Prófaðu aftur á sömu tengingu.';
+          setNoteMode(false);
+        }
         setStatusKey('none');
         setStageKey('');
         failedNoServers = true;
@@ -666,7 +690,7 @@ async function boot() {
       ui.setVpn(verdict);
       setStatusKey('done');
       setStageKey('');
-      finalResult = { estimate: est, servers: all.length, results: all };
+      finalResult = { estimate: est, servers: all.length, results: all, spreadKm, mobile };
       if (comparison.length) {
         const timings = plan.checks.filter((a) => !world || !comparisonIds.has(a.id)).map((a) => {
           const reply = all.find((r) => r.anchor.id === a.id);
@@ -674,11 +698,19 @@ async function boot() {
           return label + '\u00a0' + (reply ? reply.rttMs.toFixed(1) + '\u00a0ms' : '—');
         }).join(' · ');
         const original = all.filter((r) => !comparisonIds.has(r.anchor.id));
-        const baseline = original.length && original.length < all.length ? estimate(original) : null;
-        if (world) ui.setCheckResults(plan.checks, all);
-        comparisonNote = () => baseline
-          ? `${timings}\n${describeFix(baseline)} → ${describeFix(est)}`
-          : timings;
+        const baseline = !mobile && original.length && original.length < all.length ? estimate(original) : null;
+        if (world) ui.setCheckResults(plan.checks, all, mobile?.deltas);
+        comparisonNote = () => {
+          const spread = spreadKm === undefined ? '' : (spreadKm > WIDE_SPREAD_KM ? 'Óstöðug mæling · ' : '')
+            + `Mest ${formatKm(spreadKm)} ${units()} milli punkta`;
+          if (mobile) {
+            const title = mobile.applied ? '4G' : 'Of fá pör · vægi leiðrétt';
+            return `${spread}\nMiðgildi · ${describeFix(mobile.baseline)}\n${title} · ${describeFix(est)}`;
+          }
+          const title = spreadKm === undefined ? timings
+            : `Miðgildi · ${all.length} sameiginlegir mælistaðir\n${spread}`;
+          return baseline ? `${title}\n${describeFix(baseline)} → ${describeFix(est)}` : title;
+        };
         setNoteMode(false);
       }
       if (accumulate) {
@@ -761,7 +793,33 @@ async function boot() {
           ui.setProgress(runDone, total);
         },
         // the IP location check needs a small backend to read the visitor's IP; not built yet
-        onDone: (all, est) => finish(all, est, false),
+        onPairing() {
+          comparisonNote = () => `4G · Mæling ${previous.length + 1} af 3 · Ber saman svartíma`;
+          setNoteMode(false);
+        },
+        onDone(all, est, pairs = []) {
+          if (!medianMode || !est) return finish(all, est, false);
+          if (previous.length < 2) {
+            start([...previous, { results: all, center: est.center, pairs }]);
+            return;
+          }
+          // Only the aggregate belongs in the log, map, history and clipboard.
+          const [a, b] = previous;
+          const common = medianOfThree(a.results, b.results, all);
+          const spread = Math.max(haversineKm(a.center, b.center),
+            haversineKm(a.center, est.center), haversineKm(b.center, est.center));
+          const fit = plan.mobile && common.length >= 4
+            ? mobileFit(plan.mobile, common, [a, b, { results: all, pairs }])
+            : null;
+          const mobile = fit ? { baseline: estimate(common), applied: fit.applied, deltas: fit.deltas } : undefined;
+          latest = fit?.results ?? common;
+          ui.reset();
+          ui.seedPings(latest);
+          ui.setProgress(common.length, common.length);
+          const combined = latest.length >= 4 ? estimate(latest) : null;
+          if (!combined) view.reset();
+          finish(latest, combined, false, spread, mobile);
+        },
       });
     } else {
       setNoteMode(true);
@@ -849,7 +907,17 @@ async function boot() {
           : null;
       if (!navigator.clipboard?.writeText) return Promise.resolve({ text: t().shareMsgMeasErr, error: true });
       const payload = world
-        ? { mode: 'world', run: rows, unavailable: [...checkIds].filter((id) => !rows.some((r) => r.id === id)) }
+        ? {
+            mode: plan.mobile ? 'world-4g' : medianMode ? 'world-median' : 'world',
+            paired: finalResult.mobile?.applied,
+            deltas: finalResult.mobile?.deltas.map(({ id, count, deltaMs, jitterMs }) => ({
+              id, count, deltaMs: deltaMs === null ? null : +deltaMs.toFixed(2),
+              jitterMs: jitterMs === null ? null : +jitterMs.toFixed(2),
+            })),
+            spreadKm: finalResult.spreadKm === undefined ? undefined : Math.round(finalResult.spreadKm),
+            run: rows,
+            unavailable: [...checkIds].filter((id) => !rows.some((r) => r.id === id)),
+          }
         : where ? { truth: where, run: rows } : rows;
       return navigator.clipboard.writeText(JSON.stringify(payload)).then(
         () => ({ text: t().shareMsgMeasCopied }),
@@ -861,7 +929,7 @@ async function boot() {
   }
 
   const ui = createUI(uiRoot, {
-    onRun: start,
+    onRun: () => start(),
     onReset: reset,
     onShare: share,
     sharePreview: (opts) =>
@@ -920,7 +988,7 @@ async function boot() {
       ui.setAccumulate(accumulate, accumulatedRuns);
     },
     onViewportOffset: (fraction) => view.setVerticalOffset(fraction),
-  });
+  }, medianMode, Boolean(plan.mobile));
   uiRef = ui;
   ui.setHistory(runHistory);
   onLang(() => {
