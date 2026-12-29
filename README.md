@@ -1,72 +1,85 @@
-# Roughly Here
+# Roughly Here · North Atlantic experiments
 
-**Live:** [roughlyhere.com](https://roughlyhere.com)
+[**Try V2 on Railway**](https://roughly-here-test.up.railway.app/?v2) · [2D version](https://roughly-here-test.up.railway.app/?v2&2d) · [Original project by Gage Berghoff](https://github.com/GBerghoff/roughly-here)
 
-Finds roughly where you are using only how long servers around the world take to answer — no GPS, no IP lookup. Everything runs in your browser on a 3D WebGL globe of undersea cables (with an automatic 2D canvas fallback).
+How much can a browser infer about your location from network delay alone? This fork tests that question on mobile connections and islands where many routes share a mainland gateway. Watch the globe as replies arrive, then compare four estimates from the same measurements. V2 uses neither GPS nor IP geolocation.
 
-![Roughly Here locating a simulated visitor in Tokyo](screenshots/desktop.png)
+| Start a run | Watch the measurements | Compare the estimates |
+|:---:|:---:|:---:|
+| ![Start screen with mapped and estimated cable sections](docs/images/start.jpg) | ![Live latency readings over the globe](docs/images/measuring.jpg) | ![Four estimates and their distances from a selected town](docs/images/comparison.jpg) |
 
-## How it works
+*The screenshots use simulated responses in the mobile 2D view. The live site measures your own connection.*
 
-1. Your browser sends lightweight `HEAD` requests to ~70 staged servers picked from 239 public endpoints across 44 countries, plus 16 gap-filling commercial/M-Lab endpoints in 16 more countries (60 countries total).
-2. Light in fiber travels at ~200 km/ms, so each round-trip time puts a hard upper bound on your distance from that server. You must lie inside every circle.
-3. Within the overlap, the estimator solves jointly for your location and your connection's fixed local delay (like a GPS clock offset).
+## Try it
 
-Typical accuracy on broadband in well-covered regions is **~50–250 km**. VPNs locate the exit node, Starlink locates the ground station, mobile networks locate the carrier exit, and browser timer coarsening (e.g. Firefox RFP) widens the rings.
+1. Select **Hefja 4G-prófun** (start). Keep the tab open on one connection for three passes.
+2. Select **Bera saman A–D** (compare). The globe shows A. The comparison shows every method with enough usable observations.
+3. Optionally choose a town to measure the distance from its center to each pin. The town is selected after estimation and stays in the tab.
 
-See [docs/MATH.md](docs/MATH.md) for the full equations, cable-routing model, and calibration pipeline.
+The spread measures the largest distance between the three pass estimates. A low spread can still accompany a large location error, especially when the carrier sends traffic through a distant gateway.
+
+| Method | What it uses | Main limitation |
+| --- | --- | --- |
+| A · Multilateration | Delay bounds, calibrated latency, land, population and modeled paths | Routes and access delay vary |
+| B · Fingerprint | Similarity to public timing profiles | Can only select a reference site. Reykjavík is the only Icelandic reference |
+| C · Bayes | A geographic grid with a weak land prior and a model of timing noise | Sparse calibration outside the reference panel |
+| D · Ensemble | A weighted spherical mean of available pins | Depends on a small calibration sample and can land offshore |
+
+Read the [measurement and calibration notes](docs/EXPERIMENTS.md) for the regional checks, paired 4G probes, exports and evaluation method. The [estimator equations](docs/MATH.md) describe the underlying model.
+
+## For upstream reviewers
+
+[**Review only the cable changes**](https://github.com/GBerghoff/roughly-here/compare/main...ekkertis:fix/cable-topology) · [Sources and modeling decisions](docs/CABLES.md) · [Routing tests](src/network/cables.test.ts)
+
+The cable branch starts from upstream `main` and has no dependency on our probe experiments. It connects the Faroese spur of FARICE-1, preserves short island crossings and marks estimated sections with dashes. Hover over Hibernia A to see mapped and estimated lengths separately.
+
+| Check | Upstream baseline | Cable patch |
+| --- | ---: | ---: |
+| Offshore nodes with one incident edge | 50 | 33 |
+| Modeled routes from Heimaey to seven test cities | 0 of 7 | 7 of 7 |
+
+These checks use [upstream 4a0028a](https://github.com/GBerghoff/roughly-here/commit/4a0028a4ad3d9866e011b64eed0d1b771528a808) and the [isolated cable patch](https://github.com/ekkertis/roughly-here/commit/319b4c03f6e88fd37436ec9fc6972fd4d363925b). The destinations are Tórshavn, Nuuk, Halifax, Dublin, Manchester, Toronto and Bergen. The numbers measure connectivity in the graph. They do not establish the route of any real packet or an improvement in location accuracy.
+
+The earlier fix for estimated round-trip counts was adapted in [upstream PR #4](https://github.com/GBerghoff/roughly-here/pull/4).
+
+## Branches
+
+| Branch | Based on | Purpose |
+| --- | --- | --- |
+| [main](https://github.com/ekkertis/roughly-here/tree/main) | Upstream main | Clean starting point for contributions |
+| [fix/cable-topology](https://github.com/ekkertis/roughly-here/tree/fix/cable-topology) | main | Cable data, routing, rendering and tests |
+| [feat/regional-anchors](https://github.com/ekkertis/roughly-here/tree/feat/regional-anchors) | main | Regional coverage and opt-in diagnostic endpoints |
+| [feat/mobile-calibration](https://github.com/ekkertis/roughly-here/tree/feat/mobile-calibration) | feat/regional-anchors | Three passes, paired timings and jitter weighting |
+| [experimental/v2](https://github.com/ekkertis/roughly-here/tree/experimental/v2) | feat/mobile-calibration | Four estimates on the interactive globe |
+| [develop](https://github.com/ekkertis/roughly-here/tree/develop) | experimental/v2 + fix/cable-topology | Combined Railway test build |
+
+For a focused review of a stacked branch, compare it with its parent in this table. The original [Iceland test branch](https://github.com/ekkertis/roughly-here/tree/fix/iceland-latency-coverage) is preserved for reproducibility.
 
 ## Run locally
 
+Use Node.js 22 or later.
+
 ```bash
-npm install
-npm run dev        # http://localhost:5173
-npm run typecheck  # src/ and functions/
-npm test
-npm run build      # static site in dist/
+git clone --branch develop https://github.com/ekkertis/roughly-here.git
+cd roughly-here
+npm ci
+npm run dev
 ```
 
-Set `VITE_SITE_URL` in `.env.local` before building for your own domain, or add your own HTTPS anchors in `src/anchors/own.json`.
+Open [V2 locally](http://localhost:5173/?v2). To explore without making live probes, open the [Tokyo simulation](http://localhost:5173/?sim=Tokyo). Set `VITE_SITE_URL` before building for your own domain.
 
-**URL switches:** `?sim=Tokyo` · `?sim=Tokyo&vpn=Amsterdam` · `?2d` · `?lang=ja` (`en`, `de`, `ja`, `zh-Hans`, `zh-Hant`, `ko`) · `?debug` · `?debug&all`
+```bash
+npm run typecheck
+npm test
+npm run build
+npm run build-cables
+git diff --exit-code -- public/data/cables.json public/data/network.json
+```
 
-When the nearby plan selects the EDIS endpoint in Iceland, the browser first tries `speedtest.siminn.is` without other probes running. EDIS remains the fallback if Síminn is unreachable. Both share one slot in the plan.
+The standalone cable build passed 111 tests and the combined build passed 145 tests locally, with one conditional skip in each. Both builds include the TypeScript checks. The public reference evaluation is reproducible with `npm test -- src/v2/models.test.ts`.
 
-For an Iceland routing comparison, open `?debug&is-test` and press **Find me**. The browser runs the original plan with EDIS, then times Síminn separately. The badge shows its fastest reply and the nearest city with the estimated range before and after including it. A dash means it did not reply. **Share → Copy measurements** includes timing metadata and omits device coordinates in this mode.
+## Privacy and credits
 
-For the regional comparison, open `?debug&is-regions`. After the same baseline including Síminn, the browser times Ísafjörður (Snerpa) and Egilsstaðir (Austurljós) one at a time. The arrow compares the estimate before and after adding the regional replies. A dash marks an unavailable endpoint. If both fail, the original result stands. Timings and exports show raw milliseconds. Both regional servers close the connection, so the estimator approximates each request as three round trips for TCP, TLS and HTTP. The export omits device coordinates.
+Live measurements contact third-party servers directly. Those servers can see the source IP address. The comparison runs in your browser. V2 exports estimated coordinates and timing data, which may reveal your approximate area. Review any export before sharing it. Please keep private connection logs, addresses and device coordinates out of commits and issues.
 
-For the international comparison, open `?debug&world`. The arrow compares the same timings without and with nine extra international targets. The baseline keeps all successful Icelandic replies. **Mælistaðir** lists raw times by HTTPS port. A dash indicates a missing timing and does not identify the cause. Copies contain `mode`, `run` and `unavailable` (IDs of missing diagnostic targets) and omit device coordinates.
-
-This test reserves Toronto and Santiago from the existing pool and adds Nuuk, Tórshavn, Halifax, Bergen, Buenos Aires, Rome and a second provider in Oslo. Síminn runs alone after refinement. The other checks run three at a time with a five-second budget per target. As in the regional test, the Ookla endpoints on port 8080 use a three-round-trip estimate because their HTTPS connections close after each request. Normal runs do not contact these new endpoints.
-
-For a three-pass comparison, open `?debug&world&median` and press **Mæla þrisvar**. Stay on one connection and keep the tab open. This runs the world test three times with at least 15 seconds between starts. Cancel stops the series, including during the pause. The ordinary single-run and accumulation modes remain separate.
-
-The browser keeps the middle RTT for each server that replied on all three passes. It needs at least four common servers. The map and history show one combined estimate. The badge shows the largest separation between the three individual estimates, then the comparison without and with the international targets. Separation measures repeatability and does not indicate distance from the actual device. A `world-median` export contains the combined timings, the separation in km and the IDs of diagnostic targets missing from at least one pass. The three raw runs stay out of the export.
-
-For the experimental 4G comparison, open `?debug&world&4g`, press **Hefja 4G-prófun** once and stay on one connection for all three passes. The badge compares the ordinary median estimate with a jitter-weighted estimate from the same common servers. The map uses the latter. Both three-pass modes warn when two individual fixes are more than 200 km apart. This threshold flags poor repeatability. Even tightly clustered fixes can be wrong.
-
-The test reserves Reykjavík, Dublin, Manchester and Amsterdam in each pass. After the regular probes, it warms up these connections, rotates the three overseas hosts and times Reykjavík before and after each overseas request. The adjacent requests share a reference when possible. Each pass adds at most 23 sequential HEAD requests within a 6.5 second budget. A signed difference subtracts the mean of the adjacent Reykjavík timings from the overseas timing. Incomplete brackets, mixed timing methods and brackets longer than 1.5 seconds are discarded.
-
-The paired fit needs Reykjavík and at least two peers, each with two or more valid brackets in at least two passes. It takes the median of each pass and then the median across passes. Noisy differences get less weight relative to the ordinary RTT difference. Across all servers, scaled median absolute deviation raises the timing noise floor when observed variation is high. If pairing fails, only that weighting is used. Physical bounds always use the original timings.
-
-**Share → Copy measurements** exports `world-4g` with `paired`, per-peer `deltas`, `spreadKm`, `run` and `unavailable`. The run keeps raw median RTTs, per-trip jitter and any adjusted times used in the fit. Device coordinates and individual timing sequences stay out of the export.
-
-## V2 comparison
-
-Open `?v2` and press **Hefja 4G-prófun**. Keep the page open on one connection. Watch the globe and server list update during all three 4G passes. V2 reserves the ten reference endpoints in every pass. The final globe shows A. The spread on the badge is the largest distance between individual pass estimates.
-
-Select **Bera saman A–D** for all four estimates from that run. Choose a town to see each pin's distance from its center. **Aftur á hnöttinn** returns to the globe without taking new measurements. V2 skips GPS and run history. The town stays in memory and is excluded from **Afrita mælingar** and **Share → Copy measurements**. The `world-v2` export includes estimated coordinates, timing data and ensemble weights. Share only if comfortable revealing the approximate area.
-
-* **A · Multilateration** uses the existing 4G fit with its route, timing, population and land model.
-* **B · Fingerprint** matches the relative pattern of at least five common times, subtracting a median access offset before computing a jitter-weighted mean absolute difference. It can return only a reference site. It abstains if none fits the physical bounds with 60 km slack.
-* **C · Bayes** scores a geographic grid using a weak land prior and Student-t timing likelihoods, integrating out a common access delay. For endpoints with enough observations, the travel slope and residual scale are estimated from the reference panel. Other sites use a generic 0.015 ms/km slope and 6 ms noise floor. The model uses the fastest 24 readings for the likelihood and all raw distance bounds. It returns the highest-scoring pin after local refinement.
-* **D · Ensemble** averages the available pins on a sphere, weighting inversely by measured mean error and requiring at least two pins. Results can be far apart. The mean can fall offshore.
-
-The reference matrix in `src/v2/references.json` comes from [Globalping](https://globalping.io/) HTTPS HEAD measurements on 28 December 2026. The same probes were reused across all destinations. We retained 23 complete first-byte timing vectors (ms), city-level coordinates and anonymous network group numbers across 13 locations. Manchester, GB and Manchester, US are distinct. Reykjavík is the only Icelandic reference. These are public network measurements, with no visitor data. A single public-probe observation differs from a three-pass phone measurement.
-
-To reproduce the initial weights, run `npm test -- src/v2/models.test.ts`. Each network group is excluded from both reference matching and travel calibration when evaluating its probes. On the 22 samples with all three predictions, rounded mean errors were 388, 214 and 309 km for A, B and C. This small sample calibrates D and does not establish accuracy on mobile connections. V2 does not use the manual benchmark or its error to select a method.
-
-## Privacy
-
-No cookies, no server-side location logging. All measurements and share cards stay in your browser. Pressing **Compare with GPS** uses the device position locally only (and can be excluded from share cards).
+Based on [Roughly Here](https://roughlyhere.com) by Gage Berghoff under the [MIT license](LICENSE). Map and timing data include contributions from [OpenStreetMap](https://www.openstreetmap.org/copyright), [Natural Earth](https://www.naturalearthdata.com/) and [Globalping](https://globalping.io/). See the [contributing guide](CONTRIBUTING.md) for endpoint requirements and checks.
