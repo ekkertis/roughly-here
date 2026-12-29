@@ -175,6 +175,7 @@ export const zhHant: Strings = {
   tipRouteStretch: '路徑繞行',
   tipStraightLine: '接近直線',
   tipDetour: (x) => `約為直線的 ${x} 倍`,
+  tipOpenEnd: '海上端點未連接',
   tipMapped: '電纜長度',
   tipApproxLength: '概估路徑長度',
   tipOperator: '營運商',
@@ -191,7 +192,7 @@ export const zhHant: Strings = {
   aboutWhatP2: '這是一個出於好奇心製作的估算小工具，請勿用於任何重要用途。',
   aboutReadingTitle: '如何看懂地球儀',
   aboutReadingP1:
-    '暖色發光區域代表最可能的位置；白色細環是最快回應決定的光速物理邊界。淡藍色線條是海底電纜，亮色弧線代表連往各伺服器的可能路徑。',
+    '暖色發光區域代表最可能的位置；白色細環是最快回應決定的光速物理邊界。藍色實線代表已繪製的海底電纜區段，虛線代表推估的走向，亮色弧線代表連往各伺服器的可能路徑。',
   aboutReadingP2:
     '將游標移到或點選伺服器、海纜可查看詳情，點選清單中的伺服器可飛往該節點。拖曳旋轉、滾輪或雙指縮放可查看國界與城市名稱，按 H 鍵可隱藏或顯示介面。',
   aboutReadingP3: '按下「與 GPS 比較」後，綠點會標示裝置回報的位置，並以連線連回估算點。',

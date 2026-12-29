@@ -171,6 +171,7 @@ export const en: Strings = {
   tipRouteStretch: 'Route stretch',
   tipStraightLine: 'Close to straight line',
   tipDetour: (x) => `~${x}× straight line`,
+  tipOpenEnd: 'Unmatched offshore end',
   tipMapped: 'Mapped',
   tipApproxLength: 'Approx. corridor',
   tipOperator: 'Operator',
@@ -187,7 +188,7 @@ export const en: Strings = {
   aboutWhatP2: 'It is an estimate, made for curiosity. Do not rely on it for anything that matters.',
   aboutReadingTitle: 'Reading the globe',
   aboutReadingP1:
-    'The warm glow shows the most likely area; the crisp white ring is the hard speed-of-light limit from your fastest replies. Dim blue lines are mapped undersea cables, and brighter arcs show the plausible routes to each server.',
+    'The warm glow shows the most likely area; the crisp white ring is the hard speed-of-light limit from your fastest replies. Solid blue lines show mapped cable sections. Dashed lines show approximate corridors. Brighter arcs illustrate possible network paths.',
   aboutReadingP2:
     'Hover or tap a server or cable to inspect it, or click a server in the list to fly to it. Drag to rotate, scroll or pinch to zoom in for borders and city names, and press H to hide or show the interface.',
   aboutReadingP3:

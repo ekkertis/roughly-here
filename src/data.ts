@@ -11,6 +11,12 @@ export interface CableRecord {
   planned?: boolean;
   /** True when routed as an approximate ocean corridor between public landing cities. */
   approximate?: boolean;
+  /** Additional geometric part of another record, grouped on hover. */
+  extends?: string;
+  /** Historical geometry excluded from the routing graph. */
+  displayOnly?: boolean;
+  /** At least one offshore end has no mapped continuation. */
+  openEnd?: boolean;
   /** Mapped length, km. */
   km?: number;
   operator?: string;

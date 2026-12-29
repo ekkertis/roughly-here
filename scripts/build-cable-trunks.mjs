@@ -8,6 +8,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { feature } from 'topojson-client';
+import { splitJunctions } from './lib/junctions.mjs';
 import { unwrap } from './lib/unwrap.mjs';
 
 const require = createRequire(import.meta.url);
@@ -565,6 +566,29 @@ const trunks = JSON.parse(await readFile(TRUNKS_PATH, 'utf8'));
 const existingFile = JSON.parse(await readFile(CABLES_PATH, 'utf8'));
 const osmCables = sanitizeOsmCables((existingFile.cables ?? []).filter((c) => !c.approximate));
 
+for (const c of osmCables) {
+  c.lines = splitJunctions(c.lines);
+  if (c.id === 'danice-seg-2') c.extends = 'danice-seg-1';
+  if (c.id === 'danice-seg-1') c.name = 'DANICE';
+  if (c.id === 'farice') c.name = 'FARICE-1';
+  if (['farice', 'danice-seg-1', 'danice-seg-2', 'iris'].includes(c.id)) c.operator = 'Farice';
+  // The Iceland spur is not one of Iceland's four public international
+  // connections. Keep the old survey separate, without disabling other legs.
+  if (c.id === 'cantat-3') {
+    const legacy = c.lines.filter(l => l.some((x, i) => i % 2 === 0 && x < -15));
+    if (legacy.length) {
+      c.lines = c.lines.filter(l => !legacy.includes(l));
+      const length = lines => Math.round(lines.reduce((sum, l) => {
+        for (let i = 2; i < l.length; i += 2) sum += haversineKm(...l.slice(i - 2, i + 2));
+        return sum;
+      }, 0));
+      c.km = length(c.lines);
+      osmCables.push({ id: 'cantat-3-is', name: 'CANTAT-3 · Iceland (historical)', lines: legacy,
+        km: length(legacy), displayOnly: true });
+    }
+  }
+}
+
 console.log(`Rasterising Natural Earth land-50m grid (${COLS}x${ROWS}) ...`);
 const land = rasterizeLand();
 const openOcean = buildOpenOcean(land);
@@ -572,6 +596,13 @@ const penalty = buildCoastPenalty(land);
 
 const built = [];
 for (const trunk of trunks) {
+  if (trunk.extends) {
+    const source = osmCables.find(c => c.id === trunk.extends);
+    const [x, y] = trunk.legs[0][0];
+    if (!source?.lines.some(l => (l[0] === x && l[1] === y) || (l.at(-2) === x && l.at(-1) === y))) {
+      throw new Error('Recheck extension against the updated OSM endpoint: ' + trunk.id);
+    }
+  }
   const lines = [];
   let totalKm = 0;
   for (const leg of trunk.legs) {
@@ -580,7 +611,9 @@ for (const trunk of trunks) {
       const a = leg[i];
       const b = leg[i + 1];
       const directKm = haversineKm(a[0], a[1], b[0], b[1]);
-      const seg = routeSegment(land, openOcean, penalty, a, b);
+      // For crossings smaller than a single raster cell, snapping either
+      // endpoint to the open ocean would create a fictitious detour.
+      const seg = directKm < 20 ? [a, b] : routeSegment(land, openOcean, penalty, a, b);
       const simplified = simplifySphericalSafe(land, seg, SIMPLIFY_TOL_KM, MAX_SEG_DEG);
       const flat = [];
       let legKm = 0;
@@ -610,6 +643,8 @@ for (const trunk of trunks) {
     km: Math.round(totalKm),
     operator: trunk.operator,
     approximate: true,
+    extends: trunk.extends ?? trunk.group,
+    islandStart: trunk.islandStart,
   });
 }
 

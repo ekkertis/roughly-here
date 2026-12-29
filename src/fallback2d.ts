@@ -228,9 +228,10 @@ export function createFallback2D(
       targetCtx.strokeStyle = '#4b6482';
       targetCtx.globalAlpha = 0.28;
       targetCtx.lineWidth = forSnapshot ? 1.0 : 0.9;
-      targetCtx.beginPath();
+      const mapped = new Path2D(), estimated = new Path2D();
       const maxJump = Math.max(w, h) * 0.2;
       for (const cable of cables) {
+        const path = cable.approximate ? estimated : mapped;
         for (const line of cable.lines) {
           let penDown = false;
           let prevX = 0;
@@ -242,17 +243,19 @@ export function createFallback2D(
               continue;
             }
             if (!penDown || Math.hypot(p.x - prevX, p.y - prevY) > maxJump) {
-              targetCtx.moveTo(p.x, p.y);
+              path.moveTo(p.x, p.y);
               penDown = true;
             } else {
-              targetCtx.lineTo(p.x, p.y);
+              path.lineTo(p.x, p.y);
             }
             prevX = p.x;
             prevY = p.y;
           }
         }
       }
-      targetCtx.stroke();
+      targetCtx.stroke(mapped);
+      targetCtx.setLineDash([6, 3]);
+      targetCtx.stroke(estimated);
       targetCtx.restore();
     }
 

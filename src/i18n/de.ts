@@ -172,6 +172,7 @@ export const de: Strings = {
   tipStraightLine: 'Nahe der Luftlinie',
   tipDetour: (x) => `Etwa ${x} × Luftlinie`,
   tipMapped: 'Kartiert',
+  tipOpenEnd: 'Unverbundenes Kabelende auf See',
   tipApproxLength: 'Geschätzte Strecke',
   tipOperator: 'Betreiber',
   tipUnnamedCable: 'Unbenanntes Kabel',
@@ -187,7 +188,7 @@ export const de: Strings = {
   aboutWhatP2: 'Umwege, VPNs und Netzlast können die Schätzung stark verschieben. Sie eignet sich nur zur Orientierung.',
   aboutReadingTitle: 'Die Karte lesen',
   aboutReadingP1:
-    'Warme Farben zeigen wahrscheinliche Regionen. Der weiße Ring markiert die Grenze im Glasfasermodell. Blaue Linien zeigen Seekabel, helle Bögen mögliche Verbindungen.',
+    'Warme Farben zeigen wahrscheinliche Regionen. Der weiße Ring markiert die Grenze im Glasfasermodell. Durchgezogene blaue Linien zeigen kartierte Kabelabschnitte, gestrichelte Linien geschätzte Verläufe. Helle Bögen zeigen mögliche Verbindungen.',
   aboutReadingP2:
     'Tippe auf Server oder Kabel, um Details zu sehen. Ziehe zum Drehen, zoome für Ortsnamen und drücke H zum Ein- oder Ausblenden.',
   aboutReadingP3: 'Beim GPS-Abgleich zeigt ein grüner Punkt die Geräteposition. Eine Linie verbindet sie mit der Schätzung.',

@@ -454,7 +454,7 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
       startMeta.hidden = true;
     } else if (showIdle && handlers.onCompare) {
       waitingTitle.textContent = 'V2 · Fjórar aðferðir á sama korti';
-      waitingSub.textContent = 'Fylgstu með þremur umferðum á hnettinum. Að lokum geturðu borið saman öll fjögur mötin og séð frávik frá bæ að eigin vali.';
+      waitingSub.textContent = 'Heilar línur sýna kortlagða sæstrengi og brotalínur áætlaða kafla. Eftir þrjár umferðir geturðu borið saman mötin fjögur.';
       startMeta.hidden = false;
     } else if (showIdle && mobileMode) {
       waitingTitle.textContent = '4G-prófun í þremur umferðum';

@@ -15,3 +15,4 @@ export function isOverLand(
   isLand: (lat: number, lon: number) => boolean,
   checkEndpoints?: boolean,
 ): boolean;
+export function inOutline(lon: number, lat: number, ring: number[][]): boolean;
