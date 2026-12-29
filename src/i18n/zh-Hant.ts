@@ -175,6 +175,7 @@ export const zhHant: Strings = {
   tipRouteStretch: '路徑繞行',
   tipStraightLine: '接近直線',
   tipDetour: (x) => `約為直線的 ${x} 倍`,
+  tipOpenEnd: '海上端點未連接',
   tipMapped: '電纜長度',
   tipApproxLength: '概估路徑長度',
   tipOperator: '營運商',

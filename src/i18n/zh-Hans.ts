@@ -175,6 +175,7 @@ export const zhHans: Strings = {
   tipRouteStretch: '路径绕行',
   tipStraightLine: '接近直线',
   tipDetour: (x) => `约为直线的 ${x} 倍`,
+  tipOpenEnd: '海上端点未连接',
   tipMapped: '光缆长度',
   tipApproxLength: '估算路径长度',
   tipOperator: '运营商',

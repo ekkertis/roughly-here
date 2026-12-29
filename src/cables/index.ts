@@ -10,12 +10,15 @@ import { prefersReducedMotion } from '../motion';
 const MAX_STEP_RAD = (1.5 * Math.PI) / 180;
 
 const VERT = /* glsl */ `
+  attribute float aDash;    // cycle count, zero on mapped segments
   attribute float aDist;   // km along this line
   attribute float aPhase;  // per-cable random 0..1
   uniform float uRadius;
+  varying float vDash;
   varying float vDist;
   varying float vPhase;
   void main() {
+    vDash = aDash;
     vDist = aDist;
     vPhase = aPhase;
     // position is a unit direction; altitude is applied here so it can be tuned live
@@ -32,12 +35,14 @@ const FRAG = /* glsl */ `
   uniform float uSpacing;      // km between pulses, <= 0 disables pulses
   uniform float uShift;        // travelled distance / spacing, wrapped to 0..1
   uniform float uVariation;
+  varying float vDash;
   varying float vDist;
   varying float vPhase;
 
   float hash(float x) { return fract(sin(x * 91.3458) * 47453.5453); }
 
   void main() {
+    if (fract(vDash) > 0.68) discard;
     float vary = 1.0 - uVariation * hash(vPhase + 0.37);
     vec3 col = uLineColor * uLineOpacity * vary;
 
@@ -63,6 +68,7 @@ function buildGeometry(cables: CableRecord[]): THREE.BufferGeometry {
   const pos: number[] = [];
   const dist: number[] = [];
   const phase: number[] = [];
+  const dash: number[] = [];
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const p = new THREE.Vector3();
@@ -71,6 +77,7 @@ function buildGeometry(cables: CableRecord[]): THREE.BufferGeometry {
 
   for (const cable of cables) {
     const cablePhase = Math.random();
+    const cycle = Math.min(95, (cable.km || 380) / 4);
     for (const line of cable.lines) {
       let km = 0;
       for (let i = 0; i + 3 < line.length; i += 2) {
@@ -103,6 +110,8 @@ function buildGeometry(cables: CableRecord[]): THREE.BufferGeometry {
           const segKm = (angle / steps) * EARTH_RADIUS_KM;
           pos.push(p.x, p.y, p.z, q.x, q.y, q.z);
           dist.push(km, km + segKm);
+          if (cable.approximate) dash.push(km / cycle, (km + segKm) / cycle);
+          else dash.push(0, 0);
           phase.push(cablePhase, cablePhase);
           km += segKm;
           p.copy(q);
@@ -114,6 +123,7 @@ function buildGeometry(cables: CableRecord[]): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('aDist', new THREE.Float32BufferAttribute(dist, 1));
+  geo.setAttribute('aDash', new THREE.Float32BufferAttribute(dash, 1));
   geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(phase, 1));
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), GLOBE_RADIUS * 1.1);
   return geo;

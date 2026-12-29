@@ -6,10 +6,12 @@
 // across an ocean, which is what makes it useful to the estimator and worth drawing.
 import { decodeBase64, EARTH_RADIUS_KM } from '../geo';
 import type { LatLon } from '../types';
-import { isOverLand } from './overland.js';
+import { inOutline, isOverLand } from './overland.js';
 
 export interface NetworkFile {
   cableCount: number;
+  /** Landing hubs on islands below the normal land raster's resolution. */
+  islands?: { hub: number; ring: number[][] }[];
   grid: { step: number; cols: number; rows: number; bits: string };
   /** Unwidened land raster (with narrow straits open as water) used strictly for overland routing. */
   landGrid?: { step: number; cols: number; rows: number; bits: string };
@@ -60,6 +62,21 @@ const LAND_COST_MULT = 1.22;
  */
 const MAX_PLAUSIBLE_DETOUR = 1.95;
 
+/** An unmatched offshore endpoint can be an offshore facility or incomplete
+ * geometry. It is not evidence for a connection to the nearest cable. */
+export function offshoreEnds(file: NetworkFile): { node: number; cable: number }[] {
+  const degree = new Uint16Array(file.nodeLat.length);
+  const owner = new Uint16Array(file.nodeLat.length);
+  for (let i = 0; i < file.edges.length; i += 5) {
+    for (const n of [file.edges[i], file.edges[i + 1]]) {
+      degree[n]++;
+      owner[n] = file.edges[i + 3];
+    }
+  }
+  return file.nodeHub.flatMap((hub, node) =>
+    hub < 0 && degree[node] === 1 ? [{ node, cable: owner[node] }] : []);
+}
+
 export function createNetwork(file: NetworkFile): Network {
   const { step, cols, rows } = file.grid;
   const grid = decodeBase64(file.grid.bits);
@@ -69,6 +86,13 @@ export function createNetwork(file: NetworkFile): Network {
   const H = file.hubNode.length;
   const adjBits = decodeBase64(file.hubAdj);
 
+  const islands = (file.islands ?? []).map(i => {
+    const x = i.ring.map(p => p[0]), y = i.ring.map(p => p[1]);
+    return { ...i, west: Math.min(...x), east: Math.max(...x), south: Math.min(...y), north: Math.max(...y) };
+  });
+  const islandAt = (p: LatLon) => islands.find(i => p.lat >= i.south && p.lat <= i.north &&
+    p.lon >= i.west && p.lon <= i.east && inOutline(p.lon, p.lat, i.ring));
+  const islandHubs = new Set(islands.map(i => i.hub));
   const isLand = (lat: number, lon: number): boolean => {
     const r = Math.min(rows - 1, Math.max(0, Math.floor((lat + 90) / step)));
     const c = ((Math.floor((lon + 180) / step) % cols) + cols) % cols;
@@ -136,14 +160,18 @@ export function createNetwork(file: NetworkFile): Network {
 
   /** Which land hubs a point can reach in a straight line over land. Cached: anchors are asked about every run. */
   const reachCache = new Map<string, Uint8Array>();
-  const hubsReachable = (p: LatLon, ux: number, uy: number, uz: number): Uint8Array => {
-    const key = `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
+  const hubsReachable = (p: LatLon, ux: number, uy: number, uz: number,
+    island: ReturnType<typeof islandAt>): Uint8Array => {
+    const key = island ? 'island-' + island.hub : `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`;
     let hit = reachCache.get(key);
     if (hit) return hit;
     hit = new Uint8Array(H);
     // Reject offshore origins/targets immediately; allow coastal cable hubs sitting 1 pixel offshore on 0.5° grid.
-    if (isRouteLand(p.lat, p.lon)) {
+    if (island) {
+      hit[island.hub] = 1;
+    } else if (isRouteLand(p.lat, p.lon)) {
       for (let h = 0; h < H; h++) {
+        if (islandHubs.has(h)) continue;
         const n = file.hubNode[h];
         if (isOverLand(ux, uy, uz, nx[n], ny[n], nz[n], isRouteLand, false)) hit[h] = 1;
       }
@@ -160,6 +188,7 @@ export function createNetwork(file: NetworkFile): Network {
 
   function routesFrom(origin: LatLon, targets: LatLon[]): (Route | null)[] {
     const o = unit(origin);
+    const originIsland = islandAt(origin);
     const cost = new Float64Array(N).fill(Infinity);
     const dist = new Float64Array(N).fill(Infinity);
     /** Previous node on the best path; -1 means the origin itself. */
@@ -168,7 +197,7 @@ export function createNetwork(file: NetworkFile): Network {
     const via = new Int32Array(N).fill(-1);
     const done = new Uint8Array(N);
 
-    const reachO = hubsReachable(origin, o[0], o[1], o[2]);
+    const reachO = hubsReachable(origin, o[0], o[1], o[2], originIsland);
     for (const i of ashore) {
       if (!reachO[file.nodeHub[i]]) continue;
       const d = arcKm(o[0], o[1], o[2], nx[i], ny[i], nz[i]);
@@ -220,11 +249,12 @@ export function createNetwork(file: NetworkFile): Network {
     return targets.map((target) => {
       const t = unit(target);
       const directKm = arcKm(o[0], o[1], o[2], t[0], t[1], t[2]);
-      const directLand = isOverLand(o[0], o[1], o[2], t[0], t[1], t[2], isRouteLand);
+      const targetIsland = islandAt(target);
+      const directLand = originIsland || targetIsland ? originIsland === targetIsland : isOverLand(o[0], o[1], o[2], t[0], t[1], t[2], isRouteLand);
       let bestCost = directLand ? directKm * LAND_COST_MULT : Infinity;
       let bestKm = directLand ? directKm : Infinity;
       let last = -1;
-      const reachT = hubsReachable(target, t[0], t[1], t[2]);
+      const reachT = hubsReachable(target, t[0], t[1], t[2], targetIsland);
       for (const i of ashore) {
         if (!reachT[file.nodeHub[i]] || cost[i] === Infinity) continue;
         const tailKm = arcKm(nx[i], ny[i], nz[i], t[0], t[1], t[2]);

@@ -172,6 +172,7 @@ export interface Strings {
   tipStraightLine: string;
   tipDetour: (x: string) => string;
   tipMapped: string;
+  tipOpenEnd: string;
   tipApproxLength: string;
   tipOperator: string;
   tipUnnamedCable: string;

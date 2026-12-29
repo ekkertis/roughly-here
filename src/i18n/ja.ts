@@ -171,6 +171,7 @@ export const ja: Strings = {
   tipRouteStretch: '経路の迂回',
   tipStraightLine: 'ほぼ直線距離',
   tipDetour: (x) => `直線距離の約${x}倍`,
+  tipOpenEnd: '沖合の未接続端点',
   tipMapped: 'ケーブル長',
   tipApproxLength: '概算ルート長',
   tipOperator: '運用事業者',

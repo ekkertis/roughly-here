@@ -171,6 +171,7 @@ export const ko: Strings = {
   tipRouteStretch: '경로 우회',
   tipStraightLine: '직선에 가까움',
   tipDetour: (x) => `직선 대비 약 ${x}배`,
+  tipOpenEnd: '연결되지 않은 해상 끝점',
   tipMapped: '케이블 길이',
   tipApproxLength: '추정 경로 길이',
   tipOperator: '운영사',
