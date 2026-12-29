@@ -28,7 +28,7 @@ function replayRun(run: RealisticRun, seed: number) {
   };
   let est = ask(pickSpread(remaining, SCOUTS, random));
   est = ask(pickRegional(remaining, est.center, random));
-  for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, random));
+  for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, est.calibrated));
   return { est, asked };
 }
 
@@ -45,7 +45,7 @@ function simulatePlan(truth: LatLon, seed: number, rttPenaltyMs: (a: Anchor) => 
   };
   let est = ask(pickSpread(remaining, SCOUTS, random));
   est = ask(pickRegional(remaining, est.center, random));
-  for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, random));
+  for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, est.calibrated));
   return { est, asked };
 }
 
@@ -72,8 +72,25 @@ describe('the plan of which servers to ask', () => {
   });
 
   it('never asks more than a couple of servers in one place', () => {
-    const picked = pickNear(LIVE_ANCHORS, [], { lat: 50, lon: 8 }, 30, mulberry32(2));
+    const picked = pickNear(LIVE_ANCHORS, [], { lat: 50, lon: 8 }, 30);
     for (const a of picked) expect(picked.filter((b) => haversineKm(a, b) < 60).length).toBeLessThanOrEqual(PER_PLACE);
+  });
+
+  it('checks an isolated region only when the timings still allow it, within the original budget', () => {
+    const london = LIVE_ANCHORS.find((a) => a.id === 'aws-eu-west-2')!;
+    const remaining = LIVE_ANCHORS.filter((a) => a !== london);
+    const count = NEAR_ROUNDS[0];
+    const pick = (ms: number) => pickNear(remaining, [london], london, count, [toPingResult(london, ms)]);
+    const nearby = pickNear(remaining, [london], london, count);
+    expect(pick(4)).toEqual(nearby);
+    expect(nearby.some((a) => a.country === 'Iceland')).toBe(false);
+
+    const regional = pick(35);
+    expect(regional).toHaveLength(count);
+    expect(new Set(regional.map((a) => a.id)).size).toBe(count);
+    const iceland = regional.filter((a) => a.country === 'Iceland');
+    expect(new Set(iceland.map((a) => a.provider)).size).toBe(2);
+    expect(regional.slice(2)).toEqual(nearby.slice(0, -2));
   });
 
   it('prefers tighter anchors over ultra-loose (u >= 120 km) hosts in the same city', () => {
@@ -84,10 +101,8 @@ describe('the plan of which servers to ask', () => {
       { id: 'tight-b', city: 'SF', country: 'US', lat: 37.77, lon: -122.42, uncertaintyKm: 80 },
       { id: 'far', city: 'NY', country: 'US', lat: 40.71, lon: -74.0, uncertaintyKm: 100 },
     ];
-    for (let seed = 1; seed <= 10; seed++) {
-      const picked = pickNear(pool, [], { lat: 37.77, lon: -122.42 }, 3, mulberry32(seed));
-      expect(picked.map((a) => a.id).sort()).toEqual(['far', 'tight-a', 'tight-b']);
-    }
+    const picked = pickNear(pool, [], { lat: 37.77, lon: -122.42 }, 3);
+    expect(picked.map((a) => a.id).sort()).toEqual(['far', 'tight-a', 'tight-b']);
   });
 
   it('restricts live round-1 global scouts to trusted Tier-1 cloud providers', () => {
@@ -109,10 +124,8 @@ describe('the plan of which servers to ask', () => {
       { id: 'do-2', city: 'SF', country: 'US', lat: 37.77, lon: -122.42, provider: 'digitalocean', uncertaintyKm: 100 },
       { id: 'aws-1', city: 'SF', country: 'US', lat: 37.77, lon: -122.42, provider: 'aws', uncertaintyKm: 100 },
     ];
-    for (let seed = 1; seed <= 10; seed++) {
-      const picked = pickNear(pool, [], { lat: 37.77, lon: -122.42 }, 2, mulberry32(seed));
-      expect(new Set(picked.map((a) => a.provider)).size).toBe(2);
-    }
+    const picked = pickNear(pool, [], { lat: 37.77, lon: -122.42 }, 2);
+    expect(new Set(picked.map((a) => a.provider)).size).toBe(2);
   });
 
   it('excludes high-risk AV-flagged TLDs from live anchors', () => {
@@ -215,6 +228,36 @@ describe('expanded international anchor coverage', () => {
     expect(new Set(LIVE_ANCHORS.map((a) => a.country)).size).toBeGreaterThanOrEqual(40);
   });
 
+  it('recovers Iceland behind a UK gateway even if one domestic provider takes a detour', () => {
+    setNetwork(net);
+    setPeople(people);
+    const truth = { lat: 63.44, lon: -20.27 };
+    for (const gateway of [{ lat: 55.86, lon: -4.25 }, { lat: 51.51, lon: -0.13 }]) {
+      for (const fastProvider of ['edis', 'hostkey']) {
+        // Synthetic timings. All international paths share the same first 32 ms.
+        const results = LIVE_ANCHORS.map((a) => {
+          const domesticMs = a.provider === fastProvider ? 6 : 26;
+          const foreignMs = 32 + 0.014 * haversineKm(gateway, a);
+          return toPingResult(a, a.country === 'Iceland' ? domesticMs : foreignMs);
+        });
+        const { est, asked } = replayRun({ name: 'Iceland', truth, results }, 3);
+        expect(asked.length).toBeLessThanOrEqual(plannedCount(LIVE_ANCHORS.length));
+        expect(asked.some((a) => a.provider === fastProvider)).toBe(true);
+        expect(est.nearestCity.country).toBe('Iceland');
+        expect(haversineKm(est.center, truth)).toBeLessThan(250);
+      }
+    }
+  });
+
+  it('keeps a simulated Glasgow origin in the UK with Icelandic anchors available', () => {
+    setNetwork(net);
+    setPeople(people);
+    const glasgow = { lat: 55.86, lon: -4.25 };
+    const { est } = simulatePlan(glasgow, 1);
+    expect(est.nearestCity.country).toBe('United Kingdom');
+    expect(haversineKm(est.center, glasgow)).toBeLessThan(350);
+  });
+
   it('keeps Brisbane on land near Brisbane even with a +18ms Sydney detour overseas', () => {
     setNetwork(net);
     setPeople(people);
@@ -306,7 +349,7 @@ describe('expanded international anchor coverage', () => {
         };
         let est = ask(pickSpread(remaining, SCOUTS, random));
         est = ask(pickRegional(remaining, est.center, random));
-        for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, random));
+        for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, est.calibrated));
         expect(net.isLand(est.center.lat, est.center.lon), `${name} seed ${seed} on land at ${est.center.lat.toFixed(2)},${est.center.lon.toFixed(2)}`).toBe(true);
         const km = haversineKm(est.center, loc);
         errors.push(km);
@@ -373,7 +416,7 @@ describe('expanded international anchor coverage', () => {
         };
         let est = ask(pickSpread(remaining, SCOUTS, random));
         est = ask(pickRegional(remaining, est.center, random));
-        for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, random));
+        for (const n of NEAR_ROUNDS) est = ask(pickNear(remaining, asked, est.center, n, est.calibrated));
         const onLand = net.isLand(est.center.lat, est.center.lon);
         if (onLand) onLandCount++;
         if (minOnLand === 5) {
@@ -425,10 +468,10 @@ describe('expanded international anchor coverage', () => {
     );
   });
 
-  it('pickNear returns deterministic ordered results across different RNG seeds', () => {
+  it('pickNear returns deterministic ordered results regardless of input order', () => {
     const center = { lat: 40.71, lon: -74.0 };
-    const a = pickNear(LIVE_ANCHORS, [], center, 20, mulberry32(1)).map((x) => x.id);
-    const b = pickNear(LIVE_ANCHORS, [], center, 20, mulberry32(999)).map((x) => x.id);
+    const a = pickNear(LIVE_ANCHORS, [], center, 20).map((x) => x.id);
+    const b = pickNear([...LIVE_ANCHORS].reverse(), [], center, 20).map((x) => x.id);
     expect(a).toEqual(b);
   });
 });

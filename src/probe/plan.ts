@@ -1,8 +1,8 @@
 // Decides which servers to time, so that a visit asks as little of other people's servers as it can.
-// A few scouts spread round the world give a rough fix; after that only servers near the fix are
-// asked, because a far server can only repeat what the scouts already said.
+// A few scouts spread round the world give a rough fix. Later rounds mostly probe nearby,
+// leaving room to check a poorly covered region when timings still allow it.
 import { haversineKm } from '../geo';
-import type { Anchor, LatLon } from '../types';
+import type { Anchor, LatLon, PingResult } from '../types';
 
 /** Scouts in the first round, spread as evenly round the world as the list allows. */
 export const SCOUTS = 18;
@@ -17,6 +17,11 @@ export const NEAR_ROUNDS = [24, 14];
 /** At most this many servers are asked in any one place, so one city's hosts share the load. */
 export const PER_PLACE = 2;
 export const SAME_PLACE_KM = 60;
+
+// Leave room for one isolated metro in a nearby batch.
+// A whole island can otherwise lose every slot to a dense cluster around a cable exit.
+const REGIONAL_RADIUS_KM = 3000;
+const COVERAGE_GAP_KM = 1000;
 
 /** Minimum seeded pings required to trust the existing fix and skip global scouts. */
 export const SEED_MIN_FOR_NEAR_ONLY = 4;
@@ -98,13 +103,14 @@ export function pickRegional(remaining: Anchor[], center: LatLon, random?: () =>
  * Picks up to `n` of the `remaining` servers nearest to `center`, skipping places that already
  * have PER_PLACE succeeded servers among `asked` or the picks. Deterministic so repeat runs
  * converge on the same nearby anchors, preferring tighter anchors and distinct providers.
+ * With calibrated bounds, prioritize one isolated metro still allowed by the timings.
  */
 export function pickNear(
   remaining: Anchor[],
   asked: Anchor[],
   center: LatLon,
   n: number,
-  _random?: () => number,
+  bounds: PingResult[] = [],
 ): Anchor[] {
   const loose = (a: Anchor) => ((a.uncertaintyKm ?? 80) >= 120 ? 35 : 0);
   const meta = remaining.map((a) => {
@@ -118,6 +124,26 @@ export function pickNear(
   });
   meta.sort((x, y) => x.bucket - y.bucket || x.dist - y.dist || x.u - y.u || x.a.id.localeCompare(y.a.id));
   const pool = meta.map((m) => m.a);
+
+  // International routes can all point to the same mainland gateway. Check
+  // the nearest isolated metro before its slots go to dense mainland clusters.
+  if (bounds.length && n > PER_PLACE) {
+    const isolated = meta.find(({ a, dist }) => {
+      if (dist > REGIONAL_RADIUS_KM || asked.some((b) => haversineKm(a, b) <= COVERAGE_GAP_KM)) return false;
+      if (bounds.some((r) => haversineKm(a, r.anchor) > r.maxKm)) return false;
+      return !pool.some((b) => {
+        const km = haversineKm(a, b);
+        return km >= SAME_PLACE_KM && km <= COVERAGE_GAP_KM;
+      });
+    });
+    if (isolated) {
+      // Keep the existing order within each group and apply the usual provider
+      // and metro limits below. Local peering varies by provider.
+      const priority = (a: Anchor) => (haversineKm(a, isolated.a) < SAME_PLACE_KM ? 0 : 1);
+      pool.sort((a, b) => priority(a) - priority(b));
+    }
+  }
+
   const taken = asked.slice();
   const picked: Anchor[] = [];
   const deferred: Anchor[] = [];

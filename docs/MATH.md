@@ -37,6 +37,8 @@ To minimize load on public cloud endpoints while maximizing local geometric prec
 
 Round-1 global scouts (`pickSpread`) randomize to distribute load across Tier-1 providers, while nearby rounds (`pickNear`) are deterministic (sorted by 15 km bucket, exact distance, `uncertaintyKm`, and `id`) so repeat runs converge on the same local endpoints.
 
+A shared international route can place an island visitor near a mainland gateway. Before filling a nearby batch, the planner prioritizes the nearest isolated metro within 3,000 km of the interim estimate whose location fits every retained physical distance bound. An isolated metro has no successful probe within 1,000 km and no remaining host between 60 and 1,000 km away. The usual two-host cap and provider preference still apply, so the planner can check independent local routes within the existing request budget.
+
 The adaptive sampling windows track the running minimum RTT $t_{\min}$:
 
 $$

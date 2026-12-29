@@ -1,4 +1,6 @@
 // Off-main-thread HTTP HEAD latency timer so WebGL/UI frames never add jitter to wall-clock RTTs.
+import { sampleUrl } from './sampleUrl';
+
 interface ProbeRequest {
   type: 'probe';
   id: number;
@@ -61,10 +63,6 @@ function lookupTiming(full: string): PerformanceResourceTiming | undefined {
   return list && list.length > 0 ? (list[list.length - 1] as PerformanceResourceTiming) : undefined;
 }
 
-function bust(url: string): string {
-  return url + (url.includes('?') ? '&' : '?') + 'r=' + Math.random().toString(36).slice(2);
-}
-
 self.addEventListener('message', async (ev: MessageEvent<WorkerMessage>) => {
   const msg = ev.data;
   if (msg.type === 'abort') {
@@ -79,7 +77,7 @@ self.addEventListener('message', async (ev: MessageEvent<WorkerMessage>) => {
   }
 
   const { id, url, timeoutMs } = msg;
-  const full = bust(url);
+  const full = sampleUrl(url);
   const ctl = new AbortController();
   controllers.set(id, ctl);
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -96,8 +94,9 @@ self.addEventListener('message', async (ev: MessageEvent<WorkerMessage>) => {
     const wall = performance.now() - t0;
     let rttMs = wall > 0 ? wall : NaN;
     let tao = false;
-    let entry = lookupTiming(full);
-    if (!entry && hasObserver) {
+    // Fixed URLs can still have timing entries from the preceding request.
+    let entry = full === url ? undefined : lookupTiming(full);
+    if (full !== url && !entry && hasObserver) {
       // Allow ResourceTiming DidFinishLoading IPC task to flush without stalling normal probes.
       await new Promise((r) => setTimeout(r, 0));
       entry = lookupTiming(full);

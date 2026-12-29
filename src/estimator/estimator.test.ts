@@ -392,6 +392,13 @@ describe('vpnVerdict', () => {
 });
 
 describe('accuracy upgrades', () => {
+  it('labels an estimate in the Faroes with the local city', () => {
+    const faroes = { id: 'test-fo', city: 'Test', country: 'Test', lat: 62, lon: -6.8 };
+    const result = estimate([toPingResult(faroes, 0.2)]);
+    expect(result.nearestCity.name).toBe('Tórshavn');
+    expect(result.nearestCityKm).toBeLessThan(25);
+  });
+
   // Below and above the eight-anchor threshold for anycast pruning.
   it.each([6, ANCHORS.length])('keeps a guessed trip count soft alongside %i other probes', (count) => {
     simParams.lastMileMs = 30;

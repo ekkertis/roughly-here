@@ -150,16 +150,6 @@
     "uncertaintyKm": 50
   },
   {
-    "id": "hostkey-rkv",
-    "provider": "hostkey",
-    "city": "Reykjavik",
-    "country": "Iceland",
-    "lat": 64.15,
-    "lon": -21.94,
-    "url": "https://spd-icsrv.hostkey.com/",
-    "uncertaintyKm": 50
-  },
-  {
     "id": "serverscamp-buh",
     "provider": "serverscamp",
     "city": "Bucharest",

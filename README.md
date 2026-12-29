@@ -8,7 +8,7 @@ Finds roughly where you are using only how long servers around the world take to
 
 ## How it works
 
-1. Your browser sends lightweight `HEAD` requests to ~70 staged servers picked from 237 commercial cloud endpoints across 43 countries, plus 17 gap-filling commercial/M-Lab endpoints in 17 more countries (60 countries total).
+1. Your browser sends lightweight `HEAD` requests to ~70 staged servers picked from 239 public endpoints across 44 countries, plus 16 gap-filling commercial/M-Lab endpoints in 16 more countries (60 countries total).
 2. Light in fiber travels at ~200 km/ms, so each round-trip time puts a hard upper bound on your distance from that server. You must lie inside every circle.
 3. Within the overlap, the estimator solves jointly for your location and your connection's fixed local delay (like a GPS clock offset).
 
@@ -29,6 +29,16 @@ npm run build      # static site in dist/
 Set `VITE_SITE_URL` in `.env.local` before building for your own domain, or add your own HTTPS anchors in `src/anchors/own.json`.
 
 **URL switches:** `?sim=Tokyo` · `?sim=Tokyo&vpn=Amsterdam` · `?2d` · `?lang=ja` (`en`, `de`, `ja`, `zh-Hans`, `zh-Hant`, `ko`) · `?debug` · `?debug&all`
+
+When the nearby plan selects the EDIS endpoint in Iceland, the browser first tries `speedtest.siminn.is` without other probes running. EDIS remains the fallback if Síminn is unreachable. Both share one slot in the plan.
+
+For an Iceland routing comparison, open `?debug&is-test` and press **Find me**. The browser runs the original plan with EDIS, then times Síminn separately. The badge shows its fastest reply and the nearest city with the estimated range before and after including it. A dash means it did not reply. **Share → Copy measurements** includes timing metadata and omits device coordinates in this mode.
+
+For the regional comparison, open `?debug&is-regions`. After the same baseline including Síminn, the browser times Ísafjörður (Snerpa) and Egilsstaðir (Austurljós) one at a time. The arrow compares the estimate before and after adding the regional replies. A dash marks an unavailable endpoint. If both fail, the original result stands. Timings and exports show raw milliseconds. Both regional servers close the connection, so the estimator approximates each request as three round trips for TCP, TLS and HTTP. The export omits device coordinates.
+
+For the international comparison, open `?debug&world`. The arrow compares the same timings without and with nine extra international targets. The baseline keeps all successful Icelandic replies. **Mælistaðir** lists raw times by HTTPS port. A dash indicates a missing timing and does not identify the cause. Copies contain `mode`, `run` and `unavailable` (IDs of missing diagnostic targets) and omit device coordinates.
+
+This test reserves Toronto and Santiago from the existing pool and adds Nuuk, Tórshavn, Halifax, Bergen, Buenos Aires, Rome and a second provider in Oslo. Síminn runs alone after refinement. The other checks run three at a time with a five-second budget per target. As in the regional test, the Ookla endpoints on port 8080 use a three-round-trip estimate because their HTTPS connections close after each request. Normal runs do not contact these new endpoints.
 
 ## Privacy
 

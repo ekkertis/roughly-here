@@ -2,6 +2,7 @@
 import type { Anchor, Estimate, PingResult, SimulationRun } from '../types';
 import { estimate, toPingResult } from '../estimator';
 import { haversineKm } from '../geo';
+import { sampleUrl } from './sampleUrl';
 import { NEAR_ROUNDS, pickNear, pickRegional, pickSpread, SAME_PLACE_KM, SCOUTS, SEED_MIN_FOR_NEAR_ONLY } from './plan';
 
 const SAMPLES = 4;
@@ -21,6 +22,12 @@ const BURST_MAX_SAMPLES = 8;
 
 export interface LiveOptions {
   anchors: Anchor[];
+  /** Try a local endpoint alone when the nearby plan selects its same-metro fallback. */
+  preferred?: { anchor: Anchor; fallbackId: string };
+  /** Optional diagnostic hosts timed after refinement. */
+  checks?: Anchor[];
+  /** For the longer comparison, isolate the first check and bound the rest. */
+  parallelChecks?: boolean;
   /** Optional prior run results to accumulate onto (keeps fastest RTT per anchor). */
   seed?: PingResult[];
   /** Ask every server, not only the planned ones. For checking accuracy (?all), not for visitors. */
@@ -39,10 +46,6 @@ export interface LiveOptions {
   /** A seeded server answered no faster than before; reports progress for the current run. */
   onProgress?(runDone: number): void;
   onDone(all: PingResult[], estimate: Estimate | null): void;
-}
-
-function bust(url: string): string {
-  return url + (url.includes('?') ? '&' : '?') + 'r=' + Math.random().toString(36).slice(2);
 }
 
 function withTimeout(parent: AbortSignal, ms: number): { signal: AbortSignal; done(): void } {
@@ -167,7 +170,7 @@ function createWorkerTimer(): WorkerTimer | null {
 
 /** One timed request. Returns round-trip ms and whether exact Timing-Allow-Origin timing was used. */
 async function timeOnce(url: string, parentSignal: AbortSignal, timeoutMs = TIMEOUT_MS): Promise<TimedSample> {
-  const full = bust(url);
+  const full = sampleUrl(url);
   const { signal, done } = withTimeout(parentSignal, timeoutMs);
   try {
     const t0 = performance.now();
@@ -182,7 +185,8 @@ async function timeOnce(url: string, parentSignal: AbortSignal, timeoutMs = TIME
       signal,
     });
     const wall = performance.now() - t0;
-    const entry = performance.getEntriesByName(full).pop() as PerformanceResourceTiming | undefined;
+    // A reused URL can return a Resource Timing entry for an earlier sample.
+    const entry = full === url ? undefined : performance.getEntriesByName(full).pop() as PerformanceResourceTiming | undefined;
     if (entry && entry.requestStart > 0 && entry.responseStart > entry.requestStart) {
       return { rttMs: entry.responseStart - entry.requestStart, tao: true };
     }
@@ -391,11 +395,18 @@ export function runLive(opts: LiveOptions): SimulationRun {
     while (queue.length && !cancelled) {
       const anchor = queue.shift()!;
       let sample: ProbeOutcome;
+      const budget = opts.parallelChecks && opts.checks?.includes(anchor)
+        ? withTimeout(runCtl.signal, 5000)
+        : undefined;
       try {
-        sample = await probe(anchor, runCtl.signal, isCancelled, sampleTimer, getThresholds);
+        const signal = budget?.signal ?? runCtl.signal;
+        sample = await probe(anchor, signal, budget ? () => signal.aborted : isCancelled, sampleTimer, getThresholds);
       } catch {
-        if (!cancelled) opts.onFail(anchor);
+        // A preferred host still has its fallback to try in the same slot.
+        if (!cancelled && anchor !== opts.preferred?.anchor) opts.onFail(anchor);
         continue;
+      } finally {
+        budget?.done();
       }
       if (cancelled || !Number.isFinite(sample.rttMs) || sample.rttMs <= 0) continue;
       if (sample.rawWallDeltas.length > 0 || sample.sawZeroWall) {
@@ -487,12 +498,28 @@ export function runLive(opts: LiveOptions): SimulationRun {
   };
 
   /** Asks one batch of servers, a few at a time (and never one server twice at once). */
-  const ask = async (batch: Anchor[]) => {
+  const ask = async (batch: Anchor[], concurrency = CONCURRENCY) => {
     remaining = remaining.filter((a) => !batch.includes(a));
     queue = batch;
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    await Promise.all(Array.from({ length: Math.min(batch.length, concurrency) }, worker));
     if (!cancelled && estDirty && all.length > 0) recompute();
   };
+  const askNearby = async (n: number) => {
+    if (!last) return;
+    const batch = pickNear(remaining, succeeded, last.center, n, last.calibrated);
+    const pref = opts.preferred;
+    const fallback = pref && batch.find((a) => a.id === pref.fallbackId);
+    if (!pref || !fallback) return ask(batch);
+
+    // Time the preferred host without parallel traffic and keep the same
+    // number of successful measurements in this metro, even on a retry.
+    await ask(batch.filter((a) => a !== fallback));
+    if (cancelled) return;
+    remaining = remaining.filter((a) => a !== fallback);
+    await ask([pref.anchor]);
+    if (!cancelled && !succeeded.includes(pref.anchor)) await ask([fallback]);
+  };
+
   const rounds = async () => {
     const own = remaining.filter((a) => a.kind === 'own');
     if (nearOnly) {
@@ -502,7 +529,7 @@ export function runLive(opts: LiveOptions): SimulationRun {
       if (own.length > 0) await ask(own);
       for (const n of NEAR_ROUNDS) {
         if (cancelled || !last || remaining.length === 0) break;
-        await ask(pickNear(remaining, succeeded, last.center, n));
+        await askNearby(n);
       }
       return;
     }
@@ -515,17 +542,27 @@ export function runLive(opts: LiveOptions): SimulationRun {
     }
     for (const n of NEAR_ROUNDS) {
       if (cancelled || !last || remaining.length === 0) break;
-      await ask(pickNear(remaining, succeeded, last.center, n));
+      await askNearby(n);
     }
   };
 
   rounds()
     .then(refine)
+    .then(async () => {
+      const checks = opts.checks ?? [];
+      for (const check of opts.parallelChecks ? checks.slice(0, 1) : checks) {
+        if (cancelled || !last) break;
+        if (check.url && !byId.has(check.id)) await ask([check]);
+      }
+      if (opts.parallelChecks && !cancelled && last) {
+        await ask(checks.slice(1).filter((a) => a.url && !byId.has(a.id)), 3);
+      }
+    })
     .then(() => {
       if (cancelled) return;
       if (estDirty && all.length > 0) recompute();
       console.info(
-        `[roughly-here] ${all.length} of ${opts.anchors.length} servers asked; fastest:`,
+        `[roughly-here] ${all.length} of ${opts.anchors.length + (opts.checks?.length ?? 0)} servers asked; fastest:`,
         [...all].sort((a, b) => a.rttMs - b.rttMs).slice(0, 5).map((r) => `${r.anchor.city} ${r.rttMs.toFixed(1)}ms`).join(', '),
       );
       opts.onDone(all.slice(), last);

@@ -35,7 +35,8 @@ export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
   brand.append(el('h1', 'sol-wordmark', 'Roughly Here'), about.button);
   const sub = el('p', 'sol-sub');
   const badge = el('span', 'sol-badge', '');
-  header.append(brand, sub, badge);
+  const checksPanel = el('details', 'sol-checks sol-panel', undefined, { hidden: '' });
+  header.append(brand, sub, badge, checksPanel);
 
   // ---------- ping log ----------
   const log = el('section', 'sol-panel sol-log');
@@ -776,6 +777,26 @@ export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
       badge.textContent = text;
     },
 
+    setCheckResults(checks, results) {
+      const replies = new Map(results.map((r) => [r.anchor.id, r.rttMs]));
+      const rows = el('div', 'sol-check-rows');
+      const counts: string[] = [];
+      for (const port of ['443', '8080']) {
+        const group = checks.filter((a) => (new URL(a.url!).port || '443') === port);
+        counts.push(`${port} (${group.filter((a) => replies.has(a.id)).length}/${group.length})`);
+        for (const a of group) {
+          const ms = replies.get(a.id);
+          const row = el('div', 'sol-check-row');
+          const city = a.provider === 'siminn' ? 'Reykjavík · Síminn' : a.city;
+          row.append(el('span', '', city), el('span', 'sol-check-port', port),
+            el('span', ms === undefined ? 'sol-check-missing' : '', ms === undefined ? '—' : ms.toFixed(1) + ' ms'));
+          rows.appendChild(row);
+        }
+      }
+      checksPanel.replaceChildren(el('summary', '', ['Mælistaðir', ...counts].join(' · ')), rows);
+      checksPanel.hidden = false;
+    },
+
     dismissFooter() {
       about.dismissFoot();
     },
@@ -793,6 +814,8 @@ export function createUI(root: HTMLElement, handlers: UIHandlers): UIHandle {
     },
 
     reset() {
+      checksPanel.open = false;
+      checksPanel.hidden = true;
       count = 0;
       total = 0;
       isFinal = false;
