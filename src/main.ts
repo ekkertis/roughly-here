@@ -1048,4 +1048,8 @@ function renderBootError(err: unknown) {
   uiRoot.replaceChildren(wrap);
 }
 
-boot().catch(renderBootError);
+if (query.has('v2') && !query.has('sim') && !query.has('all')) {
+  import('./v2').then(({ startV2 }) => startV2(debugRows, MIN_RUN_GAP_MS)).catch(renderBootError);
+} else {
+  boot().catch(renderBootError);
+}
