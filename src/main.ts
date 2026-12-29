@@ -26,7 +26,7 @@ import { drawCard, reachKm, shareCaption, shareResult } from './share';
 import { createRoutes } from './routes';
 import { createHover } from './hover';
 import { createTruth } from './truth';
-import { createNetwork, type Network, type Route } from './network';
+import { createNetwork, offshoreEnds, type Network, type Route } from './network';
 import { loadCables, loadNetwork, loadPeople, type CableRecord } from './data';
 import { FIBRE_KM_PER_MS, haversineKm, latLonToVec3, vec3ToLatLon } from './geo';
 import { attachTruthToLatest, clearHistory, loadHistory, recordRun } from './history';
@@ -164,6 +164,8 @@ async function boot() {
       rafId = requestAnimationFrame(frame);
     };
     const touchActivity = () => {
+      // A paused globe still needs a frame to update the cable under the cursor.
+      if (prefersReducedMotion()) dirtyFrame = true;
       lastWakeAt = performance.now();
       if (document.hidden || rafId) return;
       last = lastWakeAt;
@@ -398,6 +400,9 @@ async function boot() {
     .then(([file, cables]) => {
       if (cables.length > 0 && file.cableCount !== cables.length) {
         throw new Error('network.json is out of date: run npm run data');
+      }
+      for (const { cable } of offshoreEnds(file)) {
+        if (cables[cable]) cables[cable].openEnd = true;
       }
       network = createNetwork(file);
       setNetwork(network);

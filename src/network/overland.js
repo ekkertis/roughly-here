@@ -70,3 +70,13 @@ export function isOverLand(ax, ay, az, bx, by, bz, isLand, checkEndpoints = true
   }
   return true;
 }
+
+/** Point in a small local island outline, given as [longitude, latitude] pairs. */
+export function inOutline(lon, lat, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [x, y] = ring[i], [x0, y0] = ring[j];
+    if ((y > lat) !== (y0 > lat) && lon < (x0 - x) * (lat - y) / (y0 - y) + x) inside = !inside;
+  }
+  return inside;
+}

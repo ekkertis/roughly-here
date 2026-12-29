@@ -175,6 +175,7 @@ export const zhHans: Strings = {
   tipRouteStretch: '路径绕行',
   tipStraightLine: '接近直线',
   tipDetour: (x) => `约为直线的 ${x} 倍`,
+  tipOpenEnd: '海上端点未连接',
   tipMapped: '光缆长度',
   tipApproxLength: '估算路径长度',
   tipOperator: '运营商',
@@ -191,7 +192,7 @@ export const zhHans: Strings = {
   aboutWhatP2: '这是一个出于好奇心制作的估算小工具，请勿用于任何严肃用途。',
   aboutReadingTitle: '如何查看地球仪',
   aboutReadingP1:
-    '暖色发光区域表示最可能的位置；白色细环是最快响应决定的光速物理边界。淡蓝色线条是海底光缆，亮色弧线表示到各服务器的可能路径。',
+    '暖色发光区域表示最可能的位置；白色细环是最快响应决定的光速物理边界。蓝色实线表示已绘制的海底光缆段，虚线表示估计的走向，亮色弧线表示到各服务器的可能路径。',
   aboutReadingP2:
     '悬停或点击服务器、光缆可查看详情，点击列表中的服务器可飞至该节点。拖动旋转、滚轮或双指缩放可查看国界与城市名，按 H 键可隐藏或显示界面。',
   aboutReadingP3: '点击“与 GPS 对比”后，绿点会标出设备报告的位置，并用连线连接回估算点。',

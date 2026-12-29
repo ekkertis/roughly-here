@@ -132,9 +132,13 @@ export function createHover(
     return m;
   };
   const cableMat = line('#ffffff', 0.9);
+  const corridorMat = new THREE.LineDashedMaterial({
+    color: '#8de4ff', transparent: true, opacity: 0.95, depthWrite: false,
+    toneMapped: false, dashSize: 0.68, gapSize: 0.32,
+  });
   const ringMat = line('#8abbff', 0.95);
   const dotMat = line('#ffffff', 1);
-  let cableLine: THREE.LineSegments | null = null;
+  let cableLine: THREE.Group | null = null;
   let serverMark: THREE.Group | null = null;
 
   const tip = document.createElement('div');
@@ -330,13 +334,25 @@ export function createHover(
     object.add(serverMark);
   }
 
+  function sections(ci: number) {
+    const cable = index.cables[ci];
+    const id = cable.extends ?? cable.id;
+    return index.cables.filter(c => c.id === id || c.extends === id);
+  }
+
   function markCable(ci: number): void {
     drop(cableLine);
     cableLine = null;
     if (ci < 0 || ci >= index.cables.length) return;
+    cableLine = new THREE.Group();
+    for (const part of sections(ci)) cableLine.add(highlight(part));
+    object.add(cableLine);
+  }
+
+  function highlight(part: CableRecord) {
     const pos: number[] = [];
     const r = GLOBE_RADIUS * 1.005;
-    for (const pts of index.cables[ci].lines) {
+    for (const pts of part.lines) {
       for (let i = 0; i + 3 < pts.length; i += 2) {
         latLonToVec3(pts[i + 1], pts[i], 1, a);
         latLonToVec3(pts[i + 3], pts[i + 2], 1, b);
@@ -353,10 +369,16 @@ export function createHover(
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    cableLine = new THREE.LineSegments(geo, cableMat);
-    cableLine.renderOrder = 4;
-    cableLine.frustumCulled = false;
-    object.add(cableLine);
+    const segment = new THREE.LineSegments(geo, part.approximate ? corridorMat : cableMat);
+    if (part.approximate) {
+      segment.computeLineDistances();
+      const distances = geo.getAttribute('lineDistance');
+      const factor = EARTH_RADIUS_KM / (r * Math.min(95, (part.km || 380) / 4));
+      for (let i = 0; i < distances.count; i++) distances.setX(i, distances.getX(i) * factor);
+    }
+    segment.renderOrder = 4;
+    segment.frustumCulled = false;
+    return segment;
   }
 
   function row(label: string, value: string): HTMLElement {
@@ -388,15 +410,19 @@ export function createHover(
   }
 
   function describeCable(ci: number): void {
-    const cable = index.cables[ci];
-    if (!cable) return;
+    if (!index.cables[ci]) return;
+    const parts = sections(ci);
     const s = t();
-    title(cable.name || s.tipUnnamedCable);
-    if (cable.km) {
-      const dist = `${Math.round(inUnits(cable.km)).toLocaleString('en-US')} ${units()}`;
-      tip.append(row(cable.approximate ? s.tipApproxLength : s.tipMapped, cable.approximate ? `~${dist}` : dist));
+    const source = parts.find(p => !p.extends) ?? parts[0];
+    const label = parts.find(p => p.approximate && p.extends)?.name;
+    title((label || source.name || s.tipUnnamedCable) + (parts.some(p => p.openEnd) ? ' · ' + s.tipOpenEnd : ''));
+    for (const approx of [false, true]) {
+      const km = parts.reduce((sum, p) => Boolean(p.approximate) === approx ? sum + (p.km || 0) : sum, 0);
+      if (!km) continue;
+      const dist = Math.round(inUnits(km)).toLocaleString('en-US') + ' ' + units();
+      tip.append(row(approx ? s.tipApproxLength : s.tipMapped, approx ? '~' + dist : dist));
     }
-    if (cable.operator) tip.append(row(s.tipOperator, cable.operator));
+    if (source.operator) tip.append(row(s.tipOperator, source.operator));
     tipSizeDirty = true;
   }
 
@@ -543,6 +569,7 @@ export function createHover(
       drop(cableLine);
       drop(serverMark);
       cableMat.dispose();
+      corridorMat.dispose();
       ringMat.dispose();
       dotMat.dispose();
       tip.remove();

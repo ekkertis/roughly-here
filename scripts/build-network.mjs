@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { feature } from 'topojson-client';
 import { unwrap } from './lib/unwrap.mjs';
-import { EARTH_RADIUS_KM as R, isOverLand } from '../src/network/overland.js';
+import { EARTH_RADIUS_KM as R, inOutline, isOverLand } from '../src/network/overland.js';
 
 const require = createRequire(import.meta.url);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,7 +24,6 @@ const ROWS = 180 / STEP;
 const NODE_MERGE_KM = 40;
 /** Landings closer than this (and connected over land) share one land hub. */
 const HUB_MERGE_KM = 70;
-const CHAIN_KM = 2;
 
 // Narrow maritime channels forced to water (0) in the unwidened overland-routing grid so
 // straight land chords never bridge across Gibraltar, Red Sea, English Channel, Taiwan Strait, etc.
@@ -212,63 +211,22 @@ function cluster(points, radius, canJoin = null) {
   return { centres, of };
 }
 
-/** Stitches consecutive fragmented OSM cable ways whose ends meet within CHAIN_KM. */
-function chainCableLines(lines) {
-  const segs = lines
-    .filter((l) => l.length >= 4)
-    .map((l) => ({ line: l.slice(), used: false }));
-  const out = [];
-  for (let i = 0; i < segs.length; i++) {
-    if (segs[i].used) continue;
-    segs[i].used = true;
-    let cur = segs[i].line;
-    let extended = true;
-    while (extended) {
-      extended = false;
-      const headLon = cur[0];
-      const headLat = cur[1];
-      const tailLon = cur[cur.length - 2];
-      const tailLat = cur[cur.length - 1];
-      for (let j = 0; j < segs.length; j++) {
-        if (segs[j].used) continue;
-        const cand = segs[j].line;
-        const cHeadLon = cand[0];
-        const cHeadLat = cand[1];
-        const cTailLon = cand[cand.length - 2];
-        const cTailLat = cand[cand.length - 1];
-        if (km(tailLat, tailLon, cHeadLat, cHeadLon) <= CHAIN_KM) {
-          cur = cur.concat(cand.slice(2));
-          segs[j].used = true;
-          extended = true;
-          break;
-        }
-        if (km(tailLat, tailLon, cTailLat, cTailLon) <= CHAIN_KM) {
-          const rev = [];
-          for (let k = cand.length - 4; k >= 0; k -= 2) rev.push(cand[k], cand[k + 1]);
-          cur = cur.concat(rev);
-          segs[j].used = true;
-          extended = true;
-          break;
-        }
-        if (km(headLat, headLon, cTailLat, cTailLon) <= CHAIN_KM) {
-          cur = cand.slice(0, -2).concat(cur);
-          segs[j].used = true;
-          extended = true;
-          break;
-        }
-        if (km(headLat, headLon, cHeadLat, cHeadLon) <= CHAIN_KM) {
-          const rev = [];
-          for (let k = cand.length - 2; k >= 2; k -= 2) rev.push(cand[k], cand[k + 1]);
-          cur = rev.concat(cur);
-          segs[j].used = true;
-          extended = true;
-          break;
-        }
-      }
-    }
-    out.push(cur);
-  }
-  return out;
+// Short island crossings can fit entirely inside the 40 km node-merge
+// radius. Preserve both terminals and fetch the missing island outline from
+// the finer public-domain atlas, without widening the mainland over the sea.
+function islandOutlines(cables) {
+  const links = cables.filter(c => c.islandStart);
+  if (!links.length) return [];
+  const topo = require('world-atlas/land-10m.json');
+  const geo = feature(topo, topo.objects.land);
+  const polygons = (geo.features ?? [geo]).flatMap(f => f.geometry.type === 'Polygon'
+    ? [f.geometry.coordinates] : f.geometry.coordinates);
+  return links.map(c => {
+    const [x, y] = c.lines[0];
+    const poly = polygons.find(([r]) => r.length < 2000 && inOutline(x, y, r));
+    if (!poly) throw new Error('No island at the start of ' + c.id);
+    return { x, y, ring: poly[0].map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]) };
+  });
 }
 
 // ---------- build ----------
@@ -277,51 +235,33 @@ const cables = await readFile(CABLES, 'utf8').then((text) => JSON.parse(text).ca
 if (!cables.length) console.log('No public/data/cables.json: building the land map only.');
 console.log('Rasterising land ...');
 const { wide: grid, routeLand } = rasterise();
-const overLand = makeOverLand(routeLand);
-const isLandAt = (lat, lon) => grid[latToRow(lat) * COLS + lonToCol(lon)] === 1;
+const outlines = islandOutlines(cables);
+const terminal = (lat, lon) => outlines.find(o => o.x === lon && o.y === lat);
+const mainland = makeOverLand(routeLand);
+const overLand = (a, b, c, d) => !terminal(a, b) && !terminal(c, d) && mainland(a, b, c, d);
+const isLandAt = (lat, lon) => !!terminal(lat, lon) || grid[latToRow(lat) * COLS + lonToCol(lon)] === 1;
 
 // every in-service cable line becomes an edge between its two ends (preserving original cable lineIndex for rendering)
 const ends = [];
 const rawEdges = [];
 cables.forEach((cable, ci) => {
-  if (cable.planned) return;
-  if (cable.approximate) {
-    cable.lines.forEach((line, li) => {
-      let len = 0;
-      for (let i = 0; i + 3 < line.length; i += 2) len += km(line[i + 1], line[i], line[i + 3], line[i + 2]);
-      if (!(len > 0)) return;
-      const a = ends.push([line[1], line[0]]) - 1;
-      const b = ends.push([line[line.length - 1], line[line.length - 2]]) - 1;
-      rawEdges.push([a, b, len, ci, li]);
-    });
-    return;
-  }
-  // Keep original line indexes intact for rendering; chain length is tracked per stitched OSM polyline
-  // while still emitting the edge referencing the first segment (or per-line with gc floor).
-  const chained = chainCableLines(cable.lines);
-  if (chained.length === cable.lines.length) {
-    cable.lines.forEach((line, li) => {
-      let len = 0;
-      for (let i = 0; i + 3 < line.length; i += 2) len += km(line[i + 1], line[i], line[i + 3], line[i + 2]);
-      if (!(len > 0)) return;
-      const a = ends.push([line[1], line[0]]) - 1;
-      const b = ends.push([line[line.length - 1], line[line.length - 2]]) - 1;
-      rawEdges.push([a, b, len, ci, li]);
-    });
-  } else {
-    // Emit per-original-line edges so rendering matches cables.json, and enforce gc-lower-bound below.
-    cable.lines.forEach((line, li) => {
-      let len = 0;
-      for (let i = 0; i + 3 < line.length; i += 2) len += km(line[i + 1], line[i], line[i + 3], line[i + 2]);
-      if (!(len > 0)) return;
-      const a = ends.push([line[1], line[0]]) - 1;
-      const b = ends.push([line[line.length - 1], line[line.length - 2]]) - 1;
-      rawEdges.push([a, b, len, ci, li]);
-    });
-  }
+  if (cable.planned || cable.displayOnly) return;
+  // Every split produced by the map builder has its own line index, so
+  // routing and rendering agree even when a branch uses half a trunk.
+  cable.lines.forEach((line, li) => {
+    let len = 0;
+    for (let i = 0; i + 3 < line.length; i += 2) len += km(line[i + 1], line[i], line[i + 3], line[i + 2]);
+    if (!(len > 0)) return;
+    const a = ends.push([line[1], line[0]]) - 1;
+    const b = ends.push([line.at(-1), line.at(-2)]) - 1;
+    rawEdges.push([a, b, len, ci, li]);
+  });
 });
 
-const nodes = cluster(ends, NODE_MERGE_KM);
+const localPorts = new Set(cables.filter(c => c.islandStart).flatMap(c =>
+  [String(c.lines[0].slice(0, 2)), String(c.lines[0].slice(-2))]));
+const nodes = cluster(ends, NODE_MERGE_KM, (a, b, c, d) =>
+  (a === c && b === d) || (!localPorts.has([b, a].join()) && !localPorts.has([d, c].join())));
 let nodeLat = nodes.centres.map((c) => +c[0].toFixed(2));
 let nodeLon = nodes.centres.map((c) => +c[1].toFixed(2));
 let rawNetworkEdges = [];
@@ -405,7 +345,14 @@ for (let a = 0, k = 0; a < H; a++) {
   }
 }
 
+const islands = outlines.map(({ x, y, ring }) => {
+  const index = nodeLat.findIndex((v, i) => v === y && nodeLon[i] === x);
+  if (index < 0 || nodeHub[index] < 0) throw new Error('Disconnected island landing');
+  return { hub: nodeHub[index], ring };
+});
+
 const out = {
+  islands,
   cableCount: cables.length,
   grid: { step: STEP, cols: COLS, rows: ROWS, bits: toBase64(grid) },
   landGrid: { step: STEP, cols: COLS, rows: ROWS, bits: toBase64(routeLand) },
