@@ -34,7 +34,8 @@ import { attachTruthToLatest, clearHistory, loadHistory, recordRun } from './his
 import { playFinish, playRingLock, resetSoundState } from './sound';
 import { onLang, t } from './i18n';
 import { onUnits, units } from './units';
-import { formatKm } from './ui/format';
+import { formatDist, formatKm } from './ui/format';
+import type { Report } from './v2/series';
 import type { SceneView } from './fallback2d';
 import type {
   Estimate,
@@ -59,14 +60,8 @@ import type {
 //   ?debug&world  compare the Iceland run with nine extra international measurements
 //   ?debug&world&median  combine common servers across three independent passes
 //   ?debug&world&4g  compare the median with interleaved 4G timings
+//   ?v2  live 4G globe and a side-by-side comparison of four methods
 const query = new URLSearchParams(location.search);
-const { comparison, ...plan } = livePlan(query);
-const world = query.has('world') && comparison.length > 0;
-const medianMode = Boolean(plan.mobile) || (world && query.has('median') && !query.has('all'));
-type MobileReport = { deltas: MobileDelta[]; applied: boolean; baseline: Estimate };
-const checkIds = new Set(plan.checks.map((a) => a.id));
-const comparisonIds = new Set(comparison.map((a) => a.id));
-
 function debugRows(results: PingResult[]) {
   return results.map((r) => ({
     id: r.anchor.id,
@@ -100,13 +95,20 @@ const FOLLOW_GAP_MS = 1300;
 /** A live run asks real servers for replies, so button-mashing is not passed on to them. */
 const MIN_RUN_GAP_MS = 15000;
 
-async function boot() {
+async function boot(v2?: typeof import('./v2')) {
+  const { comparison, ...plan } = v2 ? v2.comparisonPlan() : livePlan(query);
+  const world = !!v2 || (query.has('world') && comparison.length > 0);
+  const medianMode = Boolean(plan.mobile) || (world && query.has('median') && !query.has('all'));
+  type MobileReport = { deltas: MobileDelta[]; applied: boolean; baseline: Estimate };
+  const checkIds = new Set(plan.checks.map((a) => a.id));
+  const comparisonIds = new Set(comparison.map((a) => a.id));
   const globeContainer = document.getElementById('globe')!;
   const uiRoot = document.getElementById('ui')!;
 
   /** The visitor took hold of the globe during this run, so it is theirs to steer. */
   let handsOn = false;
   let wake = () => {};
+  const comparisonView = v2?.createComparison(debugRows, () => wake());
   let setActiveRun = (_on: boolean) => {};
 
   let view: SceneView;
@@ -206,7 +208,8 @@ async function boot() {
 
     function frame(now: number) {
       rafId = 0;
-      if (document.hidden) return;
+      // The full-screen comparison covers the globe. Closing it wakes the renderer.
+      if (document.hidden || comparisonView?.isOpen()) return;
       const busy = globe.isBusy() || !heat.isSettled() || !routes.isSettled() || activeRun;
       const decision = decideRenderCadence({
         hidden: document.hidden,
@@ -389,7 +392,7 @@ async function boot() {
 
   let run: SimulationRun | null = null;
   let finalResult: {
-    estimate: Estimate; servers: number; results: PingResult[]; spreadKm?: number; mobile?: MobileReport;
+    estimate: Estimate; servers: number; results: PingResult[]; spreadKm?: number; mobile?: MobileReport; report?: Report;
   } | null = null;
   let lastVpn: VpnVerdict | null = null;
   let statusKey: 'ready' | 'measuring' | 'refining' | 'done' | 'none' = 'ready';
@@ -397,7 +400,7 @@ async function boot() {
   let failedNoServers = false;
   let isSimNote = false;
   let coarseTimerMs = 0;
-  let runHistory = loadHistory();
+  let runHistory = v2 ? [] : loadHistory();
   let accumulate = false;
   let accumulatedPings: PingResult[] = [];
   let accumulatedRuns = 0;
@@ -494,7 +497,7 @@ async function boot() {
 
   /** Shows how far the estimate landed from the device's own location, if that has been shared. */
   function showTruth(focusCamera = false) {
-    if (!truth || !finalResult) return;
+    if (!truth || !finalResult || v2) return;
     const km = haversineKm(finalResult.estimate.center, truth);
     view.setTruth(truth, finalResult.estimate.center);
     ui.setTruth({ km, accuracyKm: truth.accuracyKm });
@@ -510,6 +513,7 @@ async function boot() {
   }
 
   function checkLocation() {
+    if (v2) return;
     if (!('geolocation' in navigator)) return ui.setTruth('unavailable');
     const gen = ++geoGen;
     ui.setTruth('asking');
@@ -659,13 +663,17 @@ async function boot() {
       latest = all;
       view.setResults(all, interim);
       ui.addPing(result, done - 1, total);
+      if (v2) {
+        comparisonNote = () => `Umferð ${previous.length + 1}/3 · ${result.anchor.city} · ${result.rttMs.toFixed(1)} ms`;
+        setNoteMode(false);
+      }
       ui.setEstimate(interim);
       const tightest = result.maxKm < tightestKm;
       if (tightest) tightestKm = result.maxKm;
       playRingLock(result.maxKm, { tightest });
       follow(all.length, interim);
     };
-    const finish = (all: PingResult[], est: Estimate | null, showVpn: boolean, spreadKm?: number, mobile?: MobileReport) => {
+    const finish = (all: PingResult[], est: Estimate | null, showVpn: boolean, spreadKm?: number, mobile?: MobileReport, report?: Report) => {
       setActiveRun(false);
       if (!est || (seed && lastRunDone === 0)) {
         if (medianMode) {
@@ -690,8 +698,15 @@ async function boot() {
       ui.setVpn(verdict);
       setStatusKey('done');
       setStageKey('');
-      finalResult = { estimate: est, servers: all.length, results: all, spreadKm, mobile };
-      if (comparison.length) {
+      finalResult = { estimate: est, servers: all.length, results: all, spreadKm, mobile, report };
+      if (report) {
+        comparisonNote = () => {
+          const warning = report.spreadKm > WIDE_SPREAD_KM ? 'Óstöðug mæling · ' : '';
+          const pairing = report.applied ? '' : ' · Of fá mælipör';
+          return `A · Multilateration${pairing}\n${warning}Mest ${formatDist(report.spreadKm)} ${units()} milli umferða`;
+        };
+        setNoteMode(false);
+      } else if (comparison.length) {
         const timings = plan.checks.filter((a) => !world || !comparisonIds.has(a.id)).map((a) => {
           const reply = all.find((r) => r.anchor.id === a.id);
           const label = a.provider === 'siminn' ? 'Síminn' : a.city;
@@ -722,7 +737,7 @@ async function boot() {
         accumulatedRuns = 0;
         ui.setAccumulate(false, 0);
       }
-      if (simParams.mode !== 'simulated') {
+      if (!v2 && simParams.mode !== 'simulated') {
         runHistory = recordRun({
           at: Date.now(),
           city: est.nearestCity.name,
@@ -800,6 +815,7 @@ async function boot() {
         onDone(all, est, pairs = []) {
           if (!medianMode || !est) return finish(all, est, false);
           if (previous.length < 2) {
+            if (v2) showRoutes(all, est);
             start([...previous, { results: all, center: est.center, pairs }]);
             return;
           }
@@ -818,7 +834,10 @@ async function boot() {
           ui.setProgress(common.length, common.length);
           const combined = latest.length >= 4 ? estimate(latest) : null;
           if (!combined) view.reset();
-          finish(latest, combined, false, spread, mobile);
+          const report = v2 && fit && combined ? v2.buildReport(fit, combined,
+            network?.isLand ?? (() => false), spread,
+            [...checkIds].filter((id) => !latest.some((r) => r.anchor.id === id))) : undefined;
+          finish(latest, combined, false, spread, mobile, report);
         },
       });
     } else {
@@ -906,6 +925,12 @@ async function boot() {
           ? { lat: +truth.lat.toFixed(1), lon: +truth.lon.toFixed(1) }
           : null;
       if (!navigator.clipboard?.writeText) return Promise.resolve({ text: t().shareMsgMeasErr, error: true });
+      if (v2 && finalResult.report) {
+        return navigator.clipboard.writeText(v2.exportReport(finalResult.report, rows)).then(
+          () => ({ text: t().shareMsgMeasCopied }),
+          () => ({ text: t().shareMsgMeasErr, error: true }),
+        );
+      }
       const payload = world
         ? {
             mode: plan.mobile ? 'world-4g' : medianMode ? 'world-median' : 'world',
@@ -930,6 +955,9 @@ async function boot() {
 
   const ui = createUI(uiRoot, {
     onRun: () => start(),
+    onCompare: comparisonView ? () => {
+      if (finalResult?.report) comparisonView.open(finalResult.report);
+    } : undefined,
     onReset: reset,
     onShare: share,
     sharePreview: (opts) =>
@@ -1049,7 +1077,7 @@ function renderBootError(err: unknown) {
 }
 
 if (query.has('v2') && !query.has('sim') && !query.has('all')) {
-  import('./v2').then(({ startV2 }) => startV2(debugRows, MIN_RUN_GAP_MS)).catch(renderBootError);
+  import('./v2').then(boot).catch(renderBootError);
 } else {
   boot().catch(renderBootError);
 }

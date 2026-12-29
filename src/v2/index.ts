@@ -3,7 +3,9 @@ import { haversineKm as distance } from '../geo';
 import { WIDE_SPREAD_KM } from '../probe/mobile';
 import type { City, PingResult } from '../types';
 import { colors, comparisonMap } from './map';
-import { exportReport, measure, type Report } from './series';
+import { exportReport, type Report } from './series';
+export { comparisonPlan } from './models';
+export { buildReport, exportReport } from './series';
 import './v2.css';
 
 const methods = ['Multilateration', 'Fingrafar', 'Bayes', 'Ensemble'];
@@ -21,29 +23,28 @@ const km = (x: number) => Math.round(x).toLocaleString('is-IS') + ' km';
 const cities = places.sort((a, b) => Number(b.country === 'Iceland') - Number(a.country === 'Iceland')
   || nameOf(a).localeCompare(nameOf(b), 'is'));
 
-export function startV2(debugRows: (rows: PingResult[]) => unknown[], gap: number) {
-  document.documentElement.lang = 'is';
+export function createComparison(debugRows: (rows: PingResult[]) => unknown[], onClose: () => void) {
   document.title = 'Roughly Here · V2 | 4G-prófun';
-  document.getElementById('globe')!.hidden = true;
-  const root = document.getElementById('ui')!;
+  const root = document.createElement('dialog');
   root.className = 'v2';
+  root.lang = 'is';
+  root.setAttribute('aria-label', 'Samanburður fjögurra aðferða');
+  document.body.append(root);
   root.innerHTML = `
   <main>
     <header><div class="brand">
       <svg viewBox="0 0 32 32" width="29" height="29" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
         <circle cx="16" cy="16" r="11"/><circle cx="16" cy="16" r="5"/>
         <path d="M16 0v9m0 14v9M0 16h9m14 0h9"/>
-      </svg>Roughly Here <b>V2</b></div><a href="/?debug&world&4g">Fyrri útgáfa</a></header>
-    <section class="intro"><div><h1>Hvar ertu á 4G?</h1>
-      <p id="lead">Þrjár umferðir á sömu tengingu. Fjórar aðferðir meta staðsetninguna út frá svartíma.</p></div>
-      <div class="actions"><button id="go">Hefja 4G-prófun</button><button id="copy" hidden>Afrita mælingar</button></div>
+      </svg>Roughly Here <b>V2</b></div><span>Samanburður A–D</span></header>
+    <section class="intro"><div><h1>Samanburður</h1>
+      <p id="lead">Hnötturinn sýnir mat A. Kortið sýnir alla punktana. Bærinn á spjaldinu er sá næsti í listanum.</p></div>
+      <div class="actions"><button id="go" autofocus>Aftur á hnöttinn</button><button id="copy">Afrita mælingar</button></div>
     </section>
     <textarea readonly hidden aria-label="Mælingar til að afrita"></textarea>
-    <div id="progress" hidden><div></div><div></div><div></div></div>
     <p id="status" role="status"></p>
-    <div class="chart"><canvas aria-label="Kort af viðmiðunarstöðum"></canvas>
-      <div class="legend">Viðmiðunarstaðir · 13</div></div>
-    <section id="controls" hidden><label for="place">Bera saman við</label>
+    <div class="chart"><canvas aria-label="Kort með niðurstöðum aðferða A til D"></canvas></div>
+    <section id="controls"><label for="place">Bera saman við</label>
       <select id="place"><option value="">Veldu bæ eða borg</option></select>
       <small>Viðmiðið er miðja bæjarins. Valið helst í tækinu.</small>
     </section>
@@ -55,7 +56,7 @@ export function startV2(debugRows: (rows: PingResult[]) => unknown[], gap: numbe
       <p>Vægin byggjast á 22 samanburðum þar sem við slepptum öllum gögnum frá netkerfinu sem var prófað. Þessi litla prófun gefur ekki til kynna væntanlega nákvæmni á 4G.</p>
       <p>Opinberar viðmiðunarmælingar frá <a href="https://globalping.io/" target="_blank" rel="noopener noreferrer">Globalping</a></p>
     </details>
-    <details id="servers" hidden><summary>Svartímar og mælipör</summary>
+    <details id="servers"><summary>Svartímar og mælipör</summary>
       <div class="timings"></div><table><thead><tr><th>Þjónn</th><th>RTT</th><th>Sveifla</th></tr></thead><tbody></tbody></table>
     </details>
     <footer>Engin GPS-beiðni eða IP-uppfletting. Vafrinn tímasetur beiðnir til opinberra þjóna. Þeir sjá IP-tölu tengingarinnar. Mælingarnar eru reiknaðar hér í tækinu.</footer>
@@ -67,7 +68,6 @@ export function startV2(debugRows: (rows: PingResult[]) => unknown[], gap: numbe
   const fallback = get<HTMLTextAreaElement>('textarea');
   const choices = cities.map((p, i) => new Option(nameOf(p) + (p.country === 'Iceland' ? '' : ' · ' + p.country), String(i)));
   place.append(...choices);
-  let controller: AbortController | null = null;
   let report: Report | undefined, selected = -1;
   const cards = methods.map((name, i) => {
     const item = document.createElement('button');
@@ -84,39 +84,31 @@ export function startV2(debugRows: (rows: PingResult[]) => unknown[], gap: numbe
 
   function render() {
     const check = place.value === '' ? null : cities[+place.value];
+    if (!report) return;
     const data = report;
-    root.classList.toggle('has-v2-report', !!data);
-    get('.legend').hidden = !!data;
-    get('h1').textContent = data ? 'Samanburður' : 'Hvar ertu á 4G?';
-    get('#lead').textContent = data
-      ? 'Bærinn á hverju spjaldi er sá næsti í listanum. Punkturinn á kortinu sýnir sjálft matið.'
-      : 'Þrjár umferðir á sömu tengingu. Fjórar aðferðir meta staðsetninguna út frá svartíma.';
     cards.forEach((card, i) => {
-      const pt = data?.points[i];
+      const pt = data.points[i];
       card.disabled = !pt;
       card.setAttribute('aria-pressed', String(selected === i));
       const primary = card.querySelector('strong')!, secondary = card.querySelector('small')!, metric = card.querySelector('em')!;
       metric.textContent = '';
       if (!pt) {
-        primary.textContent = data ? 'Vantar gögn' : controller ? 'Mæli…' : '—';
-        secondary.textContent = data ? (i === 1 ? 'Ekkert gilt viðmið' : 'Ófullnægjandi gögn')
-          : ['Fjarlægðarmat', 'Svartímamynstur', 'Líkindamat', 'Vegið meðaltal'][i];
+        primary.textContent = 'Vantar gögn';
+        secondary.textContent = i === 1 ? 'Ekkert gilt viðmið' : 'Ófullnægjandi gögn';
         return;
       }
       const city = cities.reduce((a, b) => distance(a, pt) < distance(b, pt) ? a : b);
-      primary.textContent = i === 1 && data?.match ? data.match.city + ' · ' + data.match.cc : nameOf(city);
+      primary.textContent = i === 1 && data.match ? data.match.city + ' · ' + data.match.cc : nameOf(city);
       secondary.textContent = i === 1 ? 'Líkasta viðmið' : 'Næsti bær · ' + km(distance(city, pt));
       if (check) metric.textContent = km(distance(pt, check)) + ' frávik';
     });
-    const pin = data?.points[selected];
+    const pin = data.points[selected];
     get('#detail').textContent = pin ? methods[selected] + ' · ' + pin.lat.toFixed(2) + '°, ' + pin.lon.toFixed(2)
-      + '° · ' + explain[selected] : data ? 'Veldu aðferð til að sjá hnit og skýringu.' : 'Hafðu síðuna opna meðan mælingin stendur yfir.';
+      + '° · ' + explain[selected] : 'Veldu aðferð til að sjá hnit og skýringu.';
     get('#controls small').textContent = check
       ? 'Hvíti punkturinn sýnir miðju bæjarins. Valið helst í tækinu.'
       : 'Veldu bæ til að sjá frávik í km. Valið er eingöngu til samanburðar.';
-    get('#controls').hidden = copy.hidden = get('#servers').hidden = !data;
-    chart.setAttribute('aria-label', data ? 'Kort með niðurstöðum aðferða A til D' : 'Kort af viðmiðunarstöðum');
-    draw(data?.points, check, selected);
+    draw(data.points, check, selected);
   }
 
   function showTimes(data: Report) {
@@ -133,42 +125,8 @@ export function startV2(debugRows: (rows: PingResult[]) => unknown[], gap: numbe
     }));
   }
 
-  go.onclick = async () => {
-    if (controller) { controller.abort(); return; }
-    controller = new AbortController();
-    report = undefined;
-    selected = -1;
-    place.value = '';
-    fallback.hidden = true;
-    fallback.value = '';
-    copy.textContent = 'Afrita mælingar';
-    go.textContent = 'Hætta við';
-    get('#progress').hidden = false;
-    for (const bar of [...get('#progress').children]) bar.classList.remove('on');
-    status.className = '';
-    status.textContent = 'Undirbý mælingu…';
-    get('#servers').removeAttribute('open');
-    render();
-    try {
-      report = await measure(controller.signal, gap, (i, msg) => {
-        status.textContent = 'Umferð ' + (i + 1) + ' af 3 · ' + msg;
-        [...get('#progress').children].forEach((bar, k) => bar.classList.toggle('on', k <= i));
-      });
-      const wide = report.spreadKm > WIDE_SPREAD_KM;
-      status.className = wide || !report.applied ? 'warn' : 'ok';
-      status.textContent = (wide ? 'Óstöðug mæling · ' : '') + report.results.length + ' sameiginlegir þjónar · '
-        + 'mest ' + km(report.spreadKm) + ' milli umferða' + (report.applied ? '' : ' · Of fá mælipör fyrir leiðréttingu');
-      showTimes(report);
-    } catch {
-      status.className = 'warn';
-      status.textContent = controller.signal.aborted ? 'Hætt við mælingu.' : 'Mæling mistókst eða of fáir þjónar svöruðu. Reyndu aftur.';
-    } finally {
-      get('#progress').hidden = true;
-      controller = null;
-      go.textContent = report ? 'Mæla aftur' : 'Hefja 4G-prófun';
-      render();
-    }
-  };
+  go.onclick = () => root.close();
+  root.addEventListener('close', onClose);
   place.onchange = render;
   copy.onclick = async () => {
     if (!report) return;
@@ -185,5 +143,26 @@ export function startV2(debugRows: (rows: PingResult[]) => unknown[], gap: numbe
       copy.textContent = 'Veldu og afritaðu';
     }
   };
-  render();
+  return {
+    isOpen: () => root.open,
+    open(next: Report) {
+      if (report !== next) {
+        report = next;
+        selected = -1;
+        place.value = '';
+        fallback.hidden = true;
+        fallback.value = '';
+        copy.textContent = 'Afrita mælingar';
+        get('#servers').removeAttribute('open');
+        const wide = next.spreadKm > WIDE_SPREAD_KM;
+        status.className = wide || !next.applied ? 'warn' : 'ok';
+        status.textContent = (wide ? 'Óstöðug mæling · ' : '') + next.results.length + ' sameiginlegir þjónar · '
+          + 'mest ' + km(next.spreadKm) + ' milli umferða' + (next.applied ? '' : ' · Of fá mælipör fyrir leiðréttingu');
+        showTimes(next);
+      }
+      root.showModal();
+      root.scrollTop = 0;
+      render();
+    },
+  };
 }

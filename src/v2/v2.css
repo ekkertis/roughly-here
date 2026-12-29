@@ -1,4 +1,13 @@
-#ui.v2 {
+dialog.v2 {
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 100dvh;
+  width: 100%;
+  height: 100dvh;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  overscroll-behavior: contain;
   --dim: #acbfce;
   --edge: #283a4b;
   --aqua: #60dcf2;
@@ -42,15 +51,8 @@
 .v2 #status { font-size: 14px; padding: 0 0 12px; margin: 0; color: var(--aqua) }
 .v2 #status.warn { color: #ffc575 }
 .v2 #status.ok { color: #79e5a6 }
-.v2 #progress { display: flex; gap: 6px; margin: 0 0 9px }
-.v2 #progress div { flex: 1; border-radius: 3px; height: 4px; background: var(--edge) }
-.v2 #progress .on { background: var(--aqua) }
 .v2 .chart { overflow: hidden; position: relative; border: 1px solid var(--edge); border-radius: 15px; background: #0c1b2b }
 .v2 canvas { display: block; width: 100%; height: clamp(236px, 32vh, 380px) }
-.v2 .legend {
-  color: #d9ebf5; position: absolute; left: 12px; bottom: 10px; padding: 4px 9px;
-  border-radius: 6px; background: #06131ee8; font-size: 12px; font-weight: 550;
-}
 .v2 #controls { flex-wrap: wrap; margin-top: 16px; font-weight: 550; font-size: 14px }
 .v2 #controls small { flex: 1 1 280px; line-height: 1.4 }
 .v2 select { width: min(280px, 100%); min-width: 0; text-overflow: ellipsis; padding: 7px 10px }
@@ -82,26 +84,29 @@
 .v2 textarea { padding: 10px; width: 100%; min-height: 80px }
 @media (max-width: 760px) {
   .v2 main { width: calc(100% - 30px) }
-  .v2 .intro { margin: 16px 0 13px; gap: 13px; font-size: 14px }
+  .v2 .intro > div:first-child { display: none }
+  .v2 .intro { margin: 12px 0 8px }
   .v2 .actions { width: 100%; gap: 8px }
   .v2 .actions button, .v2 #go { flex: 1; padding: 10px 6px }
-  .v2 canvas { height: clamp(185px, 27vh, 260px) }
+  .v2 canvas { height: clamp(156px, 23vh, 220px) }
   .v2 .cards { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-top: 10px }
-  .v2 .method { padding: 12px 10px }
-  .v2 .method strong { font-size: 18px; margin-top: 10px }
+  .v2 .method { padding: 10px }
+  .v2 .method strong { font-size: clamp(15px, 4.65vw, 19px); margin: 6px 0 3px }
+  .v2 .method em { margin-top: 6px; font-size: 14px }
   .v2 .method span { font-size: clamp(11px, 3.3vw, 14px); gap: 6px }
   .v2 small { font-size: 12px }
-  .v2 #controls { gap: 7px }
+  .v2 #controls { gap: 7px; margin-top: 10px }
   .v2 select { flex: 1; font-size: 16px }
   .v2 #status { font-size: 13px }
-  .v2 .legend { left: 5px; bottom: 5px; font-size: 11px }
 }
-@media (max-width: 760px) {
-  .v2.has-v2-report .intro > div:first-child { display: none }
-  .v2.has-v2-report .intro { margin: 12px 0 8px }
-  .v2.has-v2-report canvas { height: clamp(156px, 23vh, 220px) }
-  .v2.has-v2-report #controls { margin-top: 10px }
-  .v2.has-v2-report .method { padding: 10px }
-  .v2.has-v2-report .method strong { font-size: clamp(15px, 4.65vw, 19px); margin: 6px 0 3px }
-  .v2.has-v2-report .method em { margin-top: 6px; font-size: 14px }
+
+.sol-compare.sol-btn {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 6px;
+  background: #123442;
+  border-color: #377b92;
+  color: #a3f3ff;
+  font-weight: 600;
 }
+.sol-compare.sol-btn:hover { background: #17526b }

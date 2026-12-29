@@ -54,7 +54,9 @@ The paired fit needs Reykjavík and at least two peers, each with two or more va
 
 ## V2 comparison
 
-Open `?v2` and press **Hefja 4G-prófun**. Keep the page open on one connection. V2 uses the three-pass 4G procedure above and reserves the ten reference endpoints for every pass. Choose a town after the run to compare the four pins with its center. This is a manual benchmark, with no GPS request. The comparison choice stays in memory and is excluded from **Afrita mælingar**. The `world-v2` export includes estimated coordinates, timing data and ensemble weights. Share only if comfortable revealing the approximate area.
+Open `?v2` and press **Hefja 4G-prófun**. Keep the page open on one connection. Watch the globe and server list update during all three 4G passes. V2 reserves the ten reference endpoints in every pass. The final globe shows A. The spread on the badge is the largest distance between individual pass estimates.
+
+Select **Bera saman A–D** for all four estimates from that run. Choose a town to see each pin's distance from its center. **Aftur á hnöttinn** returns to the globe without taking new measurements. V2 skips GPS and run history. The town stays in memory and is excluded from **Afrita mælingar** and **Share → Copy measurements**. The `world-v2` export includes estimated coordinates, timing data and ensemble weights. Share only if comfortable revealing the approximate area.
 
 * **A · Multilateration** uses the existing 4G fit with its route, timing, population and land model.
 * **B · Fingerprint** matches the relative pattern of at least five common times, subtracting a median access offset before computing a jitter-weighted mean absolute difference. It can return only a reference site. It abstains if none fits the physical bounds with 60 km slack.

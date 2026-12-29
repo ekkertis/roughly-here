@@ -27,7 +27,8 @@ export function createShareDialog(opts: ShareDialogOptions): ShareDialogHandle {
   }
   shareOrder.push(['x'], ['linkedin'], ['copy'], ['copy-text'], ['save']);
   // ?debug adds a way to hand over raw timings, for checking accuracy against a known location
-  if (new URLSearchParams(location.search).has('debug')) {
+  const query = new URLSearchParams(location.search);
+  if (query.has('debug') || (query.has('v2') && !query.has('sim') && !query.has('all'))) {
     shareOrder.push(['data']);
   }
 

@@ -1,7 +1,7 @@
 import { livePlan } from '../anchors';
 import { estimate } from '../estimator';
 import { haversineKm as km } from '../geo';
-import type { LatLon, PingResult } from '../types';
+import type { Estimate, LatLon, PingResult } from '../types';
 import reference from './references.json';
 
 export const { ids, profiles } = reference;
@@ -135,8 +135,7 @@ export function combine(points: (LatLon | null)[], weights: number[]) {
     : { lat: Math.atan2(z, Math.hypot(x, y)) / rad, lon: Math.atan2(y, x) / rad };
 }
 
-export function predict(rows: PingResult[], land: Land, library: Profile[] = profiles) {
-  const primary = estimate(rows);
+export function predict(rows: PingResult[], land: Land, library: Profile[] = profiles, primary = estimate(rows)) {
   const match = fingerprint(rows, library);
   const bayes = bayesian(rows, land, library);
   return { primary, match, points: [position(primary.center), match?.center ?? null, bayes] };
@@ -145,9 +144,9 @@ export function predict(rows: PingResult[], land: Land, library: Profile[] = pro
 // Mean errors (km) on the same held-out networks. The regression test
 // recomputes these from the public reference matrix, never visitor data.
 export const meanKm = [388, 214, 309];
-export function compare(rows: PingResult[], land: Land) {
+export function compare(rows: PingResult[], land: Land, globeEstimate?: Estimate) {
   if (rows.length < 4) throw new Error('Insufficient shared timings');
-  const { primary, match, points } = predict(rows, land);
+  const { primary, match, points } = predict(rows, land, profiles, globeEstimate);
   const scores = meanKm.map((error, i) => points[i] ? 1 / error : 0);
   const sum = scores.reduce((a, b) => a + b);
   const weights = scores.map((s) => s / sum);

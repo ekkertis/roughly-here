@@ -2,8 +2,10 @@ import { afterEach, expect, it } from 'vitest';
 import net from '../../public/data/network.json';
 import people from '../../public/data/people.json';
 import { createNetwork } from '../network';
-import { decodePeople, setNetwork, setPeople, toPingResult } from '../estimator';
+import { decodePeople, estimate, setNetwork, setPeople, toPingResult } from '../estimator';
 import { haversineKm } from '../geo';
+import { mobileFit } from '../probe/mobile';
+import { buildReport, exportReport } from './series';
 import { bayesian, combine, compare, comparisonPlan, fingerprint, ids, meanKm, predict, profiles } from './models';
 
 const plan = comparisonPlan();
@@ -29,6 +31,20 @@ it('cancels common access delay without using column order or GPS', () => {
     expect(match?.score).toBeCloseTo(0);
     expect(match?.center).toEqual({ lat: p.lat, lon: p.lon });
   }
+});
+
+it('reuses the globe pin and keeps the comparison town out of both exports', () => {
+  const rows = ms(0, 15);
+  const fit = mobileFit(plan.mobile, rows, Array.from({ length: 3 }, () => ({ results: rows, pairs: [] })));
+  const primary = { ...estimate(fit.results), center: { lat: 51.23456, lon: -0.12345 } };
+  const report = buildReport(fit, primary, network.isLand, 226.8, []);
+  expect(report.results).toBe(fit.results);
+  expect(report.points[0]).toEqual(primary.center);
+  const data = JSON.parse(exportReport(Object.assign(report, { town: 'Test town' }), []));
+  expect(data).toMatchObject({ mode: 'world-v2', paired: false, spreadKm: 227, overlap: 10 });
+  expect(data.methods.multilateration).toEqual({ lat: 51.235, lon: -0.123 });
+  expect(Object.keys(data.methods)).toEqual(['multilateration', 'fingerprint', 'bayes', 'ensemble']);
+  expect(data).not.toHaveProperty('town');
 });
 
 it('abstains on a missing fingerprint and renormalizes the other models', () => {
