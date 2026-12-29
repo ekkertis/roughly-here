@@ -37,6 +37,13 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
   const badge = el('span', 'sol-badge', '');
   const checksPanel = el('details', 'sol-checks sol-panel', undefined, { hidden: '' });
   header.append(brand, sub, badge, checksPanel);
+  const compareBtn = el('button', 'sol-btn sol-btn-primary sol-compare', 'Bera saman A–D', {
+    type: 'button', 'aria-haspopup': 'dialog', hidden: '',
+  });
+  if (handlers.onCompare) {
+    compareBtn.addEventListener('click', handlers.onCompare);
+    header.append(compareBtn);
+  }
 
   // ---------- ping log ----------
   const log = el('section', 'sol-panel sol-log');
@@ -164,7 +171,8 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
   const delayStat = mkStat([delayEl]);
   const truthStat = mkStat([truthValue, truthBtn]);
   truthStat.wrap.classList.add('sol-stat-truth');
-  stats.append(pinStat.wrap, delayStat.wrap, truthStat.wrap);
+  stats.append(pinStat.wrap, delayStat.wrap);
+  if (!handlers.onCompare) stats.append(truthStat.wrap);
 
   // ---------- high local delay / network-exit callout ----------
   const exitNote = el('p', 'sol-exit-note', '', { role: 'note', hidden: '' });
@@ -444,6 +452,10 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
       waitingTitle.textContent = failedTitle!;
       waitingSub.textContent = failedDetail || s.failedFallbackDetail;
       startMeta.hidden = true;
+    } else if (showIdle && handlers.onCompare) {
+      waitingTitle.textContent = 'V2 · Fjórar aðferðir á sama korti';
+      waitingSub.textContent = 'Fylgstu með þremur umferðum á hnettinum. Að lokum geturðu borið saman öll fjögur mötin og séð frávik frá bæ að eigin vali.';
+      startMeta.hidden = false;
     } else if (showIdle && mobileMode) {
       waitingTitle.textContent = '4G-prófun í þremur umferðum';
       waitingSub.textContent = 'Við mælum til Reykjavíkur fyrir og eftir hverja mælingu til Dublin, Manchester og Amsterdam. Þú sérð báðar niðurstöður á sömu gögnum.';
@@ -770,6 +782,7 @@ export function createUI(root: HTMLElement, handlers: UIHandlers, medianMode = f
     },
 
     setShareable(on: boolean) {
+      compareBtn.hidden = !on;
       shareBtn.disabled = !on;
       if (!on) shareDialog.close();
       syncResultCollapsed();

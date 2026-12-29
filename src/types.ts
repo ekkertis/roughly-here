@@ -142,6 +142,7 @@ export interface HeatHandle {
 
 export interface UIHandlers {
   onRun(): void;
+  onCompare?(): void;
   onReset(): void;
   /** Resolves to a short feedback message (and error flag). Reuses `previewCard` if supplied. */
   onShare(action: ShareAction, opts?: ShareOptions, previewCard?: HTMLCanvasElement | null): Promise<ShareFeedback>;

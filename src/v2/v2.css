@@ -1,0 +1,112 @@
+dialog.v2 {
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 100dvh;
+  width: 100%;
+  height: 100dvh;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  overscroll-behavior: contain;
+  --dim: #acbfce;
+  --edge: #283a4b;
+  --aqua: #60dcf2;
+  pointer-events: auto;
+  overflow: auto;
+  color: #f2f7ff;
+  background: radial-gradient(ellipse at 68% -10%, #102b3b, transparent 55%), #08121d;
+  font: 15px/1.5 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+}
+.v2 * { box-sizing: border-box }
+.v2 [hidden] { display: none !important }
+.v2 :empty:is(#status, em) { display: none }
+.v2 main { width: min(1080px, 93%); margin: auto; padding: max(19px, env(safe-area-inset-top)) 0 40px }
+.v2 a { color: var(--aqua); text-decoration: none }
+.v2 a:hover { text-decoration: underline }
+.v2 button, .v2 select, .v2 textarea {
+  color: inherit; font: inherit; border: 1px solid var(--edge); border-radius: 10px; background: #122536;
+}
+.v2 button, .v2 select { padding: 10px 16px; cursor: pointer; min-height: 44px }
+.v2 button:focus-visible, .v2 select:focus-visible { outline: 2px solid white; outline-offset: 3px }
+.v2 header, .v2 .brand, .v2 .intro, .v2 .actions, .v2 .method span, .v2 #controls {
+  display: flex; align-items: center; gap: 10px;
+}
+.v2 header, .v2 .intro { justify-content: space-between }
+.v2 header { border-bottom: 1px solid var(--edge); padding-bottom: 16px; font-size: 13px }
+.v2 .brand { font-size: 17px; font-weight: 690; letter-spacing: -.5px }
+.v2 svg { color: var(--aqua) }
+.v2 .brand b {
+  color: var(--aqua); border: 1px solid #306272; padding: 1px 7px; font: bold 12px/1.6 monospace;
+  letter-spacing: 1px; border-radius: 6px;
+}
+.v2 .intro { margin: 25px 0 20px; flex-wrap: wrap; gap: 16px }
+.v2 .intro > div:first-child { flex: 1 1 420px }
+.v2 h1 { margin: 0; font-size: clamp(28px,4vw,39px); letter-spacing: -.048em; line-height: 1.18 }
+.v2 p { margin: 7px 0 0; color: var(--dim) }
+.v2 .actions button { font-size: 14px; font-weight: 650 }
+.v2 #go { background: var(--aqua); color: #082131; border: none; padding: 12px 22px }
+.v2 .actions button:hover { filter: brightness(1.1) }
+.v2 #status { font-size: 14px; padding: 0 0 12px; margin: 0; color: var(--aqua) }
+.v2 #status.warn { color: #ffc575 }
+.v2 #status.ok { color: #79e5a6 }
+.v2 .chart { overflow: hidden; position: relative; border: 1px solid var(--edge); border-radius: 15px; background: #0c1b2b }
+.v2 canvas { display: block; width: 100%; height: clamp(236px, 32vh, 380px) }
+.v2 #controls { flex-wrap: wrap; margin-top: 16px; font-weight: 550; font-size: 14px }
+.v2 #controls small { flex: 1 1 280px; line-height: 1.4 }
+.v2 select { width: min(280px, 100%); min-width: 0; text-overflow: ellipsis; padding: 7px 10px }
+.v2 .cards { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin-top: 16px }
+.v2 .method {
+  text-align: left; background: #101f2d; padding: 16px; border-radius: 13px; display: flex;
+  flex-direction: column; align-items: flex-start; cursor: default; opacity: 1;
+}
+.v2 .method:enabled { cursor: pointer }
+.v2 .method:enabled:hover, .v2 .method[aria-pressed=true] { border-color: var(--key); background: #162a3c }
+.v2 .method span { color: var(--key); font-size: 14px; font-weight: 620; gap: 8px }
+.v2 .method b {
+  background: var(--key); color: #08121d; border-radius: 50%; text-align: center; width: 22px;
+  font: bold 13px/22px system-ui;
+}
+.v2 .method strong { margin: 15px 0 4px; font-size: 21px; line-height: 1.2; letter-spacing: -.65px; overflow-wrap: anywhere }
+.v2 small, .v2 footer, .v2 #detail { color: var(--dim); font-weight: 400; font-size: 13px }
+.v2 .method em { margin-top: 9px; color: var(--key); font: 600 15px system-ui }
+.v2 #detail { margin: 10px 0 19px }
+.v2 details { border-top: 1px solid var(--edge); font-size: 14px }
+.v2 summary { padding: 15px 0; cursor: pointer; font-weight: 580 }
+.v2 details[open] { padding-bottom: 15px }
+.v2 details strong { color: white }
+.v2 .timings { white-space: pre-line; color: var(--dim) }
+.v2 table { width: 100%; font-size: 13px; border-collapse: collapse; margin: 12px 0 }
+.v2 th, .v2 td { border-bottom: 1px solid var(--edge); text-align: right; padding: 7px 0 }
+.v2 tr > :first-child { text-align: left; overflow-wrap: anywhere; width: 44% }
+.v2 footer { border-top: 1px solid var(--edge); padding: 15px 0 }
+.v2 textarea { padding: 10px; width: 100%; min-height: 80px }
+@media (max-width: 760px) {
+  .v2 main { width: calc(100% - 30px) }
+  .v2 .intro > div:first-child { display: none }
+  .v2 .intro { margin: 12px 0 8px }
+  .v2 .actions { width: 100%; gap: 8px }
+  .v2 .actions button, .v2 #go { flex: 1; padding: 10px 6px }
+  .v2 canvas { height: clamp(156px, 23vh, 220px) }
+  .v2 .cards { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-top: 10px }
+  .v2 .method { padding: 10px }
+  .v2 .method strong { font-size: clamp(15px, 4.65vw, 19px); margin: 6px 0 3px }
+  .v2 .method em { margin-top: 6px; font-size: 14px }
+  .v2 .method span { font-size: clamp(11px, 3.3vw, 14px); gap: 6px }
+  .v2 small { font-size: 12px }
+  .v2 #controls { gap: 7px; margin-top: 10px }
+  .v2 select { flex: 1; font-size: 16px }
+  .v2 #status { font-size: 13px }
+}
+
+.sol-compare.sol-btn {
+  width: 100%;
+  min-height: 42px;
+  margin-top: 6px;
+  background: #123442;
+  border-color: #377b92;
+  color: #a3f3ff;
+  font-weight: 600;
+}
+.sol-compare.sol-btn:hover { background: #17526b }

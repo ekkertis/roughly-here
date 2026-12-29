@@ -52,6 +52,21 @@ The paired fit needs Reykjavík and at least two peers, each with two or more va
 
 **Share → Copy measurements** exports `world-4g` with `paired`, per-peer `deltas`, `spreadKm`, `run` and `unavailable`. The run keeps raw median RTTs, per-trip jitter and any adjusted times used in the fit. Device coordinates and individual timing sequences stay out of the export.
 
+## V2 comparison
+
+Open `?v2` and press **Hefja 4G-prófun**. Keep the page open on one connection. Watch the globe and server list update during all three 4G passes. V2 reserves the ten reference endpoints in every pass. The final globe shows A. The spread on the badge is the largest distance between individual pass estimates.
+
+Select **Bera saman A–D** for all four estimates from that run. Choose a town to see each pin's distance from its center. **Aftur á hnöttinn** returns to the globe without taking new measurements. V2 skips GPS and run history. The town stays in memory and is excluded from **Afrita mælingar** and **Share → Copy measurements**. The `world-v2` export includes estimated coordinates, timing data and ensemble weights. Share only if comfortable revealing the approximate area.
+
+* **A · Multilateration** uses the existing 4G fit with its route, timing, population and land model.
+* **B · Fingerprint** matches the relative pattern of at least five common times, subtracting a median access offset before computing a jitter-weighted mean absolute difference. It can return only a reference site. It abstains if none fits the physical bounds with 60 km slack.
+* **C · Bayes** scores a geographic grid using a weak land prior and Student-t timing likelihoods, integrating out a common access delay. For endpoints with enough observations, the travel slope and residual scale are estimated from the reference panel. Other sites use a generic 0.015 ms/km slope and 6 ms noise floor. The model uses the fastest 24 readings for the likelihood and all raw distance bounds. It returns the highest-scoring pin after local refinement.
+* **D · Ensemble** averages the available pins on a sphere, weighting inversely by measured mean error and requiring at least two pins. Results can be far apart. The mean can fall offshore.
+
+The reference matrix in `src/v2/references.json` comes from [Globalping](https://globalping.io/) HTTPS HEAD measurements on 28 December 2026. The same probes were reused across all destinations. We retained 23 complete first-byte timing vectors (ms), city-level coordinates and anonymous network group numbers across 13 locations. Manchester, GB and Manchester, US are distinct. Reykjavík is the only Icelandic reference. These are public network measurements, with no visitor data. A single public-probe observation differs from a three-pass phone measurement.
+
+To reproduce the initial weights, run `npm test -- src/v2/models.test.ts`. Each network group is excluded from both reference matching and travel calibration when evaluating its probes. On the 22 samples with all three predictions, rounded mean errors were 388, 214 and 309 km for A, B and C. This small sample calibrates D and does not establish accuracy on mobile connections. V2 does not use the manual benchmark or its error to select a method.
+
 ## Privacy
 
 No cookies, no server-side location logging. All measurements and share cards stay in your browser. Pressing **Compare with GPS** uses the device position locally only (and can be excluded from share cards).
